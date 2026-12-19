@@ -1,0 +1,2083 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>Token Bucket Surf 3D — Rate-Limiter Simulator & Surf Game</title>
+<style>
+  :root {
+    --glass: rgba(10, 22, 36, 0.58);
+    --glass-border: rgba(255, 255, 255, 0.18);
+    --accent: #38bdf8;
+    --accent2: #22d3ee;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --bad: #fb7185;
+    --text: #f8fafc;
+    --muted: rgba(226, 232, 240, 0.78);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #071929;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    color: var(--text);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #glCanvas {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    display: block;
+    cursor: grab;
+    touch-action: none;
+  }
+  #glCanvas:active { cursor: grabbing; }
+
+  /* Subtle vignette for atmospheric depth */
+  .vignette {
+    position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 58%, rgba(4, 16, 28, 0.36) 100%);
+  }
+
+  /* ---- Minimal Surf HUD (inspired by True Surf) ---- */
+  .hud-top-left {
+    position: fixed; top: 16px; left: 18px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .wave-badge {
+    width: 52px; height: 52px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, rgba(125, 211, 252, 0.78), rgba(14, 116, 144, 0.65));
+    border: 2px solid rgba(255, 255, 255, 0.6);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25), inset 0 1px 8px rgba(255, 255, 255, 0.45);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 24px;
+  }
+  .timer-text {
+    font-size: 20px; font-weight: 700; letter-spacing: 0.5px;
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hud-score {
+    position: fixed; top: 16px; left: 86px;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+    pointer-events: none; z-index: 10;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  }
+  .score-row {
+    display: flex; align-items: baseline; gap: 16px;
+    background: rgba(8, 22, 38, 0.36);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(8px);
+    padding: 6px 16px; border-radius: 999px;
+  }
+  .score-label { font-size: 9px; letter-spacing: 1.1px; text-transform: uppercase; color: var(--muted); }
+  .score-val { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .score-val.combo { color: #fde047; }
+  .trick-banner {
+    font-size: 16px; font-weight: 800; letter-spacing: 0.6px;
+    color: #fff;
+    padding: 4px 14px; border-radius: 999px;
+    background: linear-gradient(90deg, rgba(14,165,233,0.78), rgba(34,211,238,0.68));
+    box-shadow: 0 4px 16px rgba(14,165,233,0.4);
+    opacity: 0; transform: translateY(-6px) scale(0.95);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    white-space: nowrap;
+  }
+  .trick-banner.show { opacity: 1; transform: translateY(0) scale(1); }
+  .trick-banner.wipeout {
+    background: linear-gradient(90deg, rgba(225,29,72,0.85), rgba(244,63,94,0.75));
+  }
+  .trick-banner.tube {
+    background: linear-gradient(90deg, rgba(16,185,129,0.85), rgba(6,182,212,0.8));
+  }
+
+  /* Retro pixel HUD tint when in Classic view */
+  body.classic-hud .score-row {
+    background: rgba(0, 0, 128, 0.48);
+    border-radius: 6px;
+    border-color: rgba(255, 255, 255, 0.55);
+    font-family: "Courier New", monospace;
+  }
+
+  /* Bottom-left Circular Speedometer (Image 2 inspired) */
+  .speed-dial {
+    position: fixed; bottom: 22px; left: 32px;
+    width: 118px; height: 118px;
+    border-radius: 50%;
+    border: 4px solid rgba(255, 255, 255, 0.42);
+    background: radial-gradient(circle, rgba(12, 42, 68, 0.20), rgba(12, 42, 68, 0.44));
+    backdrop-filter: blur(4px);
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none; z-index: 10;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  }
+  .speed-main {
+    display: flex; align-items: flex-end; line-height: 1;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    font-variant-numeric: tabular-nums;
+  }
+  .speed-int { font-size: 44px; font-weight: 700; letter-spacing: -2px; }
+  .speed-side {
+    display: flex; flex-direction: column; align-items: flex-start;
+    margin-left: 2px; padding-bottom: 4px;
+  }
+  .speed-unit {
+    writing-mode: vertical-rl; transform: rotate(180deg);
+    font-size: 11px; font-weight: 700; letter-spacing: 0.5px; opacity: 0.9;
+  }
+  .speed-dec { font-size: 15px; font-weight: 700; opacity: 0.95; }
+  .angle-pill {
+    position: absolute; bottom: -4px; left: -12px;
+    font-size: 14px; font-weight: 700;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+    display: flex; align-items: center; gap: 4px;
+    background: rgba(8, 22, 38, 0.42);
+    padding: 2px 7px; border-radius: 999px;
+  }
+  .angle-dot {
+    width: 8px; height: 8px; border-radius: 50%; background: #fff;
+    box-shadow: 0 0 6px rgba(255,255,255,0.85);
+  }
+
+  /* Bottom-center compact controls hint */
+  .controls-bar {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+    background: rgba(8, 22, 38, 0.42);
+    border: 1px solid rgba(255,255,255,0.14);
+    backdrop-filter: blur(8px);
+    padding: 6px 12px; border-radius: 999px;
+    font-size: 11px; color: rgba(241,245,249,0.88);
+    z-index: 10;
+  }
+  .kbd {
+    display: inline-block; padding: 1px 6px; border-radius: 4px;
+    background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.28);
+    font-weight: 700; font-size: 10px; margin-right: 2px;
+  }
+
+  /* Top-right Camera & Utility Buttons */
+  .hud-top-right {
+    position: fixed; top: 14px; right: 16px;
+    display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end;
+    z-index: 25;
+  }
+  .pill-btn {
+    border: 1px solid rgba(255,255,255,0.24);
+    background: rgba(10, 26, 44, 0.56);
+    color: var(--text);
+    backdrop-filter: blur(10px);
+    padding: 6px 11px; border-radius: 999px;
+    font-size: 12px; font-weight: 600;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .pill-btn:hover { background: rgba(20, 48, 78, 0.78); border-color: rgba(255,255,255,0.45); }
+  .pill-btn.active {
+    background: linear-gradient(135deg, rgba(14,165,233,0.88), rgba(6,182,212,0.82));
+    border-color: rgba(255,255,255,0.75);
+    box-shadow: 0 3px 12px rgba(14,165,233,0.35);
+  }
+
+  /* ---- Token Bucket Simulator Drawer ---- */
+  .tb-panel {
+    position: fixed; top: 60px; right: 16px;
+    width: 292px;
+    max-height: calc(100vh - 82px);
+    overflow-y: auto;
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    backdrop-filter: blur(14px);
+    border-radius: 16px;
+    padding: 13px 14px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+    z-index: 20;
+    transition: transform 0.25s ease, opacity 0.25s ease;
+  }
+  .tb-panel.collapsed {
+    transform: translateX(320px);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .tb-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .tb-title { font-size: 13px; font-weight: 800; letter-spacing: 0.4px; display: flex; align-items: center; gap: 6px; }
+  .tb-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .tb-dot.throttling { background: var(--bad); box-shadow: 0 0 10px var(--bad); }
+
+  /* Visual Token Bucket Tank */
+  .bucket-row {
+    display: flex; gap: 10px; align-items: stretch; margin-bottom: 10px;
+  }
+  .bucket-tank {
+    position: relative; width: 78px; height: 106px; flex-shrink: 0;
+    border: 2px solid rgba(255,255,255,0.45);
+    border-top: none;
+    border-radius: 0 0 12px 12px;
+    background: rgba(6, 16, 28, 0.65);
+    overflow: hidden;
+  }
+  .bucket-water {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    height: 60%;
+    background: linear-gradient(180deg, rgba(34,211,238,0.92), rgba(2,132,199,0.96));
+    transition: height 0.08s linear;
+  }
+  .bucket-water::before {
+    content: ""; position: absolute; top: -4px; left: 0; right: 0; height: 8px;
+    background: radial-gradient(ellipse at center, rgba(255,255,255,0.75), rgba(56,189,248,0.2));
+  }
+  .bucket-flash {
+    position: absolute; inset: 0; pointer-events: none;
+    background: rgba(251,113,133,0.48); opacity: 0; transition: opacity 0.12s;
+  }
+  .bucket-flash.on { opacity: 1; }
+  .bucket-cap-label {
+    position: absolute; top: 4px; left: 0; right: 0; text-align: center;
+    font-size: 11px; font-weight: 800; text-shadow: 0 1px 4px rgba(0,0,0,0.85);
+    font-variant-numeric: tabular-nums;
+  }
+  .bucket-tokens-grid {
+    position: absolute; inset: 18px 4px 4px 4px;
+    display: flex; flex-wrap: wrap-reverse; align-content: flex-start; gap: 2px;
+    pointer-events: none;
+  }
+  .tok-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #fef08a; box-shadow: 0 0 4px rgba(254,240,138,0.9);
+  }
+  .stats-grid {
+    flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  }
+  .stat-card {
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 10px; padding: 6px 7px;
+  }
+  .stat-k { font-size: 9px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted); }
+  .stat-v { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 1px; }
+  .stat-v.ok { color: var(--ok); }
+  .stat-v.bad { color: var(--bad); }
+  .stat-v.warn { color: var(--warn); }
+
+  /* Sliders */
+  .slider-group { margin-bottom: 8px; }
+  .slider-label {
+    display: flex; justify-content: space-between;
+    font-size: 11px; font-weight: 600; margin-bottom: 3px;
+    color: rgba(241,245,249,0.92);
+  }
+  .slider-label span:last-child { font-variant-numeric: tabular-nums; color: #7dd3fc; }
+  input[type=range] {
+    width: 100%; height: 5px; border-radius: 999px;
+    -webkit-appearance: none; appearance: none;
+    background: rgba(255,255,255,0.2); outline: none;
+    cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 15px; height: 15px; border-radius: 50%;
+    background: #38bdf8; border: 2px solid #fff;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+  }
+
+  .tb-actions {
+    display: flex; gap: 6px; margin-top: 8px; margin-bottom: 8px;
+  }
+  .action-btn {
+    flex: 1; border: none; border-radius: 8px; padding: 7px 8px;
+    font-size: 11px; font-weight: 700; cursor: pointer; color: #fff;
+    transition: transform 0.1s ease, filter 0.15s ease;
+  }
+  .action-btn:active { transform: scale(0.96); }
+  .action-btn:hover { filter: brightness(1.1); }
+  .btn-burst { background: linear-gradient(135deg, #f97316, #ef4444); }
+  .btn-reset { background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.2); }
+  .btn-dl { background: linear-gradient(135deg, #0ea5e9, #06b6d4); }
+
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--muted); margin-bottom: 6px;
+  }
+  .spark-wrap {
+    border-radius: 8px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(6, 16, 28, 0.55);
+    margin-bottom: 6px;
+  }
+  #sparkCanvas { width: 100%; height: 58px; display: block; }
+  .spark-legend {
+    display: flex; gap: 10px; font-size: 9px; color: var(--muted); justify-content: center;
+  }
+  .leg-i::before {
+    content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 3px; vertical-align: middle;
+  }
+  .leg-req::before { background: #38bdf8; }
+  .leg-ok::before { background: #34d399; }
+  .leg-drop::before { background: #fb7185; }
+
+  /* Mobile touch controls */
+  .touch-pad {
+    display: none;
+    position: fixed; bottom: 18px; right: 18px;
+    gap: 8px; z-index: 15;
+  }
+  .touch-btn {
+    width: 48px; height: 48px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.35);
+    background: rgba(10, 26, 44, 0.55); color: #fff;
+    font-size: 16px; font-weight: 800;
+    backdrop-filter: blur(8px);
+  }
+  @media (max-width: 780px) {
+    .tb-panel { width: 256px; }
+    .controls-bar { display: none; }
+    .touch-pad { display: flex; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="glCanvas"></canvas>
+<div class="vignette"></div>
+
+<!-- Top-Left Wave Badge & Timer (True Surf style) -->
+<div class="hud-top-left">
+  <div class="wave-badge" id="waveBadge" title="Energia da Onda / Tráfego">🌊</div>
+  <div class="timer-text" id="timerDisplay">03:00</div>
+</div>
+
+<!-- Top-Center Score & Trick Popups -->
+<div class="hud-score">
+  <div class="score-row">
+    <div>
+      <div class="score-label">Pontos</div>
+      <div class="score-val" id="scoreVal">0</div>
+    </div>
+    <div>
+      <div class="score-label">Combo</div>
+      <div class="score-val combo" id="comboVal">—</div>
+    </div>
+    <div>
+      <div class="score-label">Recorde</div>
+      <div class="score-val" id="bestVal">0</div>
+    </div>
+  </div>
+  <div class="trick-banner" id="trickBanner">TOP TURN! +450</div>
+</div>
+
+<!-- Top-Right Camera Angles & Toggles -->
+<div class="hud-top-right">
+  <button class="pill-btn active" data-cam="0">1 Pro / Tubo</button>
+  <button class="pill-btn" data-cam="1">2 Clássica</button>
+  <button class="pill-btn" data-cam="2">3 Praia</button>
+  <button class="pill-btn" data-cam="3">4 Perseguição</button>
+  <button class="pill-btn" id="audioBtn" title="Som do Mar & Manobras">🔇</button>
+  <button class="pill-btn active" id="tbToggleBtn">⚡ Token Bucket</button>
+</div>
+
+<!-- Bottom-Left Speedometer Dial (Image 2 inspired) -->
+<div class="speed-dial">
+  <div class="speed-main">
+    <span class="speed-int" id="speedInt">32</span>
+    <span class="speed-side">
+      <span class="speed-unit">kmh</span>
+      <span class="speed-dec" id="speedDec">.4</span>
+    </span>
+  </div>
+  <div class="angle-pill">
+    <span id="angleText">14°</span>
+    <span class="angle-dot"></span>
+  </div>
+</div>
+
+<!-- Controls Hint -->
+<div class="controls-bar">
+  <span><span class="kbd">A/D</span> ou <span class="kbd">←/→</span> Carvar</span>
+  <span><span class="kbd">W/S</span> ou <span class="kbd">↑/↓</span> Subir/Descer</span>
+  <span><span class="kbd">SPACE</span> Aéreo</span>
+  <span><span class="kbd">J</span> Grab</span>
+  <span><span class="kbd">K</span> 360°</span>
+  <span><span class="kbd">C</span> Câmera</span>
+  <span>Arraste p/ girar</span>
+</div>
+
+<!-- Touch Controls (Mobile) -->
+<div class="touch-pad">
+  <button class="touch-btn" id="tLeft">◀</button>
+  <button class="touch-btn" id="tJump">▲</button>
+  <button class="touch-btn" id="tTrick">★</button>
+  <button class="touch-btn" id="tRight">▶</button>
+</div>
+
+<!-- Token Bucket Rate-Limiter Simulator Drawer -->
+<aside class="tb-panel" id="tbPanel">
+  <div class="tb-head">
+    <div class="tb-title"><span class="tb-dot" id="tbDot"></span> Token Bucket Simulator</div>
+    <button class="pill-btn" style="padding:3px 8px;font-size:10px;" id="tbCloseBtn">✕</button>
+  </div>
+
+  <div class="bucket-row">
+    <div class="bucket-tank">
+      <div class="bucket-water" id="bucketWater"></div>
+      <div class="bucket-tokens-grid" id="bucketDots"></div>
+      <div class="bucket-flash" id="bucketFlash"></div>
+      <div class="bucket-cap-label" id="bucketCapLabel">20/20</div>
+    </div>
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-k">Permitidos</div>
+        <div class="stat-v ok" id="statAllowed">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-k">429 Bloq.</div>
+        <div class="stat-v bad" id="statDropped">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-k">Drop Rate</div>
+        <div class="stat-v warn" id="statDropRate">0%</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-k">Onda (m)</div>
+        <div class="stat-v" id="statWaveM">3.8m</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="slider-group">
+    <div class="slider-label"><span>Burst Size (Capacidade)</span><span id="burstVal">20 tokens</span></div>
+    <input type="range" id="burstSlider" min="1" max="60" value="20" />
+  </div>
+  <div class="slider-group">
+    <div class="slider-label"><span>Request Traffic (Tráfego)</span><span id="trafficVal">10 req/s</span></div>
+    <input type="range" id="trafficSlider" min="0" max="45" value="10" />
+  </div>
+  <div class="slider-group">
+    <div class="slider-label"><span>Refill Rate (Recarga)</span><span id="refillVal">12 tok/s</span></div>
+    <input type="range" id="refillSlider" min="1" max="30" value="12" />
+  </div>
+  <div class="slider-group">
+    <div class="slider-label"><span>Altura Base da Onda</span><span id="waveBaseVal">7.4</span></div>
+    <input type="range" id="waveBaseSlider" min="3.5" max="11.5" step="0.1" value="7.4" />
+  </div>
+
+  <div class="toggle-row">
+    <label for="linkWaveChk" style="cursor:pointer;">🌊 Tráfego altera energia das ondas</label>
+    <input type="checkbox" id="linkWaveChk" checked style="cursor:pointer;" />
+  </div>
+
+  <div class="spark-wrap">
+    <canvas id="sparkCanvas" width="260" height="58"></canvas>
+  </div>
+  <div class="spark-legend">
+    <span class="leg-i leg-req">Tráfego</span>
+    <span class="leg-i leg-ok">200 OK</span>
+    <span class="leg-i leg-drop">429 Bloq.</span>
+  </div>
+
+  <div class="tb-actions">
+    <button class="action-btn btn-burst" id="burstSpikeBtn">⚡ Burst +25</button>
+    <button class="action-btn btn-reset" id="resetSimBtn">Reset</button>
+    <button class="action-btn btn-dl" id="downloadBtn">⬇ HTML</button>
+  </div>
+</aside>
+
+<script>
+(() => {
+"use strict";
+
+/* =====================================================================
+   1. MINIMAL 3D MATRIX / VECTOR MATH
+===================================================================== */
+const v3 = {
+  sub: (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]],
+  cross: (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]],
+  dot: (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2],
+  norm: (a) => {
+    const l = Math.hypot(a[0], a[1], a[2]) || 1;
+    return [a[0]/l, a[1]/l, a[2]/l];
+  }
+};
+
+function mat4Identity() {
+  return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+}
+function mat4Mul(a, b) {
+  const o = new Float32Array(16);
+  for (let i = 0; i < 4; i++) {
+    const b0 = b[i*4], b1 = b[i*4+1], b2 = b[i*4+2], b3 = b[i*4+3];
+    o[i*4]   = a[0]*b0 + a[4]*b1 + a[8]*b2  + a[12]*b3;
+    o[i*4+1] = a[1]*b0 + a[5]*b1 + a[9]*b2  + a[13]*b3;
+    o[i*4+2] = a[2]*b0 + a[6]*b1 + a[10]*b2 + a[14]*b3;
+    o[i*4+3] = a[3]*b0 + a[7]*b1 + a[11]*b2 + a[15]*b3;
+  }
+  return o;
+}
+function mat4Perspective(fovRad, aspect, near, far) {
+  const f = 1 / Math.tan(fovRad / 2), nf = 1 / (near - far);
+  const o = new Float32Array(16);
+  o[0] = f / aspect; o[5] = f;
+  o[10] = (far + near) * nf; o[11] = -1;
+  o[14] = 2 * far * near * nf;
+  return o;
+}
+function mat4LookAt(eye, target, up) {
+  const z = v3.norm(v3.sub(eye, target));
+  const x = v3.norm(v3.cross(up, z));
+  const y = v3.cross(z, x);
+  const o = new Float32Array(16);
+  o[0]=x[0]; o[4]=x[1]; o[8]=x[2];  o[12]=-v3.dot(x, eye);
+  o[1]=y[0]; o[5]=y[1]; o[9]=y[2];  o[13]=-v3.dot(y, eye);
+  o[2]=z[0]; o[6]=z[1]; o[10]=z[2]; o[14]=-v3.dot(z, eye);
+  o[3]=0;    o[7]=0;    o[11]=0;    o[15]=1;
+  return o;
+}
+function mat4Translate(x, y, z) {
+  const m = mat4Identity(); m[12]=x; m[13]=y; m[14]=z; return m;
+}
+function mat4Scale(x, y, z) {
+  const m = mat4Identity(); m[0]=x; m[5]=y; m[10]=z; return m;
+}
+function mat4RotX(a) {
+  const c = Math.cos(a), s = Math.sin(a), m = mat4Identity();
+  m[5]=c; m[6]=s; m[9]=-s; m[10]=c; return m;
+}
+function mat4RotY(a) {
+  const c = Math.cos(a), s = Math.sin(a), m = mat4Identity();
+  m[0]=c; m[2]=-s; m[8]=s; m[10]=c; return m;
+}
+function mat4RotZ(a) {
+  const c = Math.cos(a), s = Math.sin(a), m = mat4Identity();
+  m[0]=c; m[1]=s; m[4]=-s; m[5]=c; return m;
+}
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+/* =====================================================================
+   2. WEBGL SETUP & SHADERS
+===================================================================== */
+const canvas = document.getElementById("glCanvas");
+const gl = canvas.getContext("webgl", { antialias: true, alpha: false, preserveDrawingBuffer: true });
+if (!gl) {
+  document.body.innerHTML = "<div style='padding:40px;color:white'>WebGL não disponível neste navegador.</div>";
+  throw new Error("No WebGL");
+}
+
+function compileShader(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    console.error("Shader error:", gl.getShaderInfoLog(sh), src);
+    throw new Error("Shader compile error");
+  }
+  return sh;
+}
+function createProgram(vsSrc, fsSrc) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    console.error("Link error:", gl.getProgramInfoLog(p));
+    throw new Error("Program link error");
+  }
+  return p;
+}
+
+/* ---- SKY SHADER ---- */
+const skyProg = createProgram(`
+  attribute vec2 aPos;
+  varying vec2 vUv;
+  void main() {
+    vUv = aPos * 0.5 + 0.5;
+    gl_Position = vec4(aPos, 0.9999, 1.0);
+  }
+`, `
+  precision mediump float;
+  varying vec2 vUv;
+  uniform float uMode; // 0 = atmospheric modern, 1 = classic retro sky
+  uniform vec3 uSunDir;
+  uniform vec3 uCamFwd;
+  void main() {
+    float h = clamp((vUv.y - 0.35) / 0.65, 0.0, 1.0);
+    if (uMode > 0.5) {
+      // Classic retro SNES surf sky
+      vec3 top = vec3(0.06, 0.14, 0.88);
+      vec3 mid = vec3(0.32, 0.44, 0.96);
+      vec3 hor = vec3(0.76, 0.80, 0.98);
+      vec3 c = mix(hor, mid, smoothstep(0.0, 0.42, h));
+      c = mix(c, top, smoothstep(0.42, 0.95, h));
+      // subtle retro scan bands
+      c += sin(vUv.y * 220.0) * 0.012;
+      gl_FragColor = vec4(c, 1.0);
+    } else {
+      // Atmospheric pale coastal sky like True Surf (Image 2)
+      vec3 hor = vec3(0.84, 0.91, 0.94);
+      vec3 mid = vec3(0.67, 0.82, 0.88);
+      vec3 top = vec3(0.44, 0.67, 0.81);
+      vec3 c = mix(hor, mid, smoothstep(0.0, 0.38, h));
+      c = mix(c, top, smoothstep(0.38, 1.0, h));
+      // soft sunlit haze
+      float glow = smoothstep(0.0, 0.6, vUv.x) * (1.0 - smoothstep(0.15, 0.95, h));
+      c += vec3(0.08, 0.07, 0.05) * glow * 0.5;
+      gl_FragColor = vec4(c, 1.0);
+    }
+  }
+`);
+
+/* ---- SOLID LIT MESH SHADER (Surfer, Surfboard, Beach Rocks/Details) ---- */
+const meshProg = createProgram(`
+  attribute vec3 aPos;
+  attribute vec3 aNorm;
+  uniform mat4 uVP;
+  uniform mat4 uModel;
+  varying vec3 vNorm;
+  varying vec3 vWorldPos;
+  void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vNorm = mat3(uModel) * aNorm;
+    gl_Position = uVP * wp;
+  }
+`, `
+  precision mediump float;
+  varying vec3 vNorm;
+  varying vec3 vWorldPos;
+  uniform vec3 uColor;
+  uniform vec3 uLightDir;
+  uniform float uAlpha;
+  uniform float uEmissive;
+  void main() {
+    vec3 n = normalize(vNorm);
+    float diff = max(dot(n, normalize(uLightDir)), 0.0);
+    float hemi = n.y * 0.5 + 0.5;
+    vec3 amb = mix(vec3(0.16, 0.28, 0.38), vec3(0.62, 0.72, 0.78), hemi);
+    vec3 c = uColor * (amb * 0.72 + diff * 0.78) + uColor * uEmissive;
+    gl_FragColor = vec4(c, uAlpha);
+  }
+`);
+
+/* ---- BEACH SHADER (Smooth continuous sloped sandy beach + wet swash darkening) ---- */
+const beachProg = createProgram(`
+  attribute vec3 aPos;
+  attribute vec3 aNorm;
+  uniform mat4 uVP;
+  varying vec3 vPos;
+  varying vec3 vNorm;
+  void main() {
+    vPos = aPos;
+    vNorm = aNorm;
+    gl_Position = uVP * vec4(aPos, 1.0);
+  }
+`, `
+  precision mediump float;
+  varying vec3 vPos;
+  varying vec3 vNorm;
+  uniform float uTime;
+  uniform vec3 uLightDir;
+  uniform vec3 uCamPos;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  void main() {
+    // Grainy sand pattern
+    float grain = hash(floor(vPos.xz * 3.0)) * 0.05 + sin(vPos.x * 0.25 + vPos.z * 0.15) * 0.025;
+    // Wet sand near shoreline (z = -3.5..6)
+    float wetness = smoothstep(-5.5, 1.5, vPos.z);
+    vec3 drySand = vec3(0.87, 0.79, 0.62) + grain;
+    vec3 wetSand = vec3(0.56, 0.49, 0.38) + grain * 0.5;
+    vec3 base = mix(drySand, wetSand, wetness);
+
+    vec3 n = normalize(vNorm);
+    float diff = max(dot(n, normalize(uLightDir)), 0.0);
+    vec3 viewDir = normalize(uCamPos - vPos);
+    vec3 halfV = normalize(normalize(uLightDir) + viewDir);
+    float spec = pow(max(dot(n, halfV), 0.0), 36.0) * wetness * 0.45;
+
+    vec3 col = base * (0.48 + 0.62 * diff) + vec3(0.85, 0.92, 0.96) * spec;
+    // Atmospheric distance fog
+    float dist = length(uCamPos - vPos);
+    float fog = smoothstep(85.0, 230.0, dist);
+    col = mix(col, vec3(0.76, 0.86, 0.90), fog);
+    gl_FragColor = vec4(col, 1.0);
+  }
+`);
+
+/* ---- OCEAN SHADER (Dynamic Wave Lighting, Translucent Lip, Fresnel Reflection & Lacy Foam) ---- */
+const oceanProg = createProgram(`
+  attribute vec3 aPos;
+  attribute vec3 aNorm;
+  attribute float aFoam;
+  attribute float aCrest;
+  uniform mat4 uVP;
+  varying vec3 vPos;
+  varying vec3 vNorm;
+  varying float vFoam;
+  varying float vCrest;
+  void main() {
+    vPos = aPos;
+    vNorm = aNorm;
+    vFoam = aFoam;
+    vCrest = aCrest;
+    gl_Position = uVP * vec4(aPos, 1.0);
+  }
+`, `
+  precision mediump float;
+  varying vec3 vPos;
+  varying vec3 vNorm;
+  varying float vFoam;
+  varying float vCrest;
+  uniform float uTime;
+  uniform float uClassic;
+  uniform vec3 uLightDir;
+  uniform vec3 uCamPos;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash(i), b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+  float fbm(vec2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 3; i++) {
+      v += a * noise(p);
+      p = p * 2.07 + vec2(13.1, 7.7);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    vec3 N = normalize(vNorm);
+    vec3 V = normalize(uCamPos - vPos);
+    vec3 L = normalize(uLightDir);
+
+    // Subtle water surface ripples
+    float rip = fbm(vec2(vPos.x * 0.45 + uTime * 0.18, vPos.z * 0.55 - uTime * 0.35));
+    N = normalize(N + vec3((rip - 0.5) * 0.14, 0.0, (rip - 0.5) * 0.14));
+
+    float diff = max(dot(N, L), 0.0);
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+
+    vec3 deepCol, shallowCol, skyRefl, lipGlow;
+    if (uClassic > 0.5) {
+      deepCol    = vec3(0.02, 0.08, 0.62);
+      shallowCol = vec3(0.08, 0.36, 0.88);
+      skyRefl    = vec3(0.35, 0.55, 0.96);
+      lipGlow    = vec3(0.18, 0.72, 0.98);
+    } else {
+      // Gorgeous slate-blue/teal hollow wave palette (Image 2)
+      deepCol    = vec3(0.14, 0.27, 0.46);
+      shallowCol = vec3(0.18, 0.47, 0.62);
+      skyRefl    = vec3(0.68, 0.83, 0.90);
+      lipGlow    = vec3(0.34, 0.72, 0.80);
+    }
+
+    // Color transitions: shallow turquoise near beach (z small) & upper face (vCrest)
+    float shallowMix = (1.0 - smoothstep(4.0, 32.0, vPos.z)) * 0.65;
+    vec3 water = mix(deepCol, shallowCol, clamp(shallowMix + vCrest * 0.55, 0.0, 1.0));
+
+    // Sunlit subsurface scatter through upper wave wall
+    float sss = pow(clamp(vCrest, 0.0, 1.0), 1.6) * (0.45 + 0.55 * diff);
+    water = mix(water, lipGlow, sss * 0.52);
+
+    // Subtle dark shading deep inside trough/face curve
+    water *= (0.64 + 0.46 * diff);
+
+    // Crisp Fresnel sky reflection on the glassy foreground trough (just like Image 2)
+    float troughGlass = 1.0 - smoothstep(0.15, 0.75, vCrest);
+    water = mix(water, skyRefl, clamp(fresnel * (0.58 + 0.25 * troughGlass), 0.0, 0.72));
+
+    // Specular glints
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), 72.0);
+    water += vec3(0.95, 0.98, 1.0) * spec * 0.65;
+
+    // Animated lacy white foam along breaking crest & shoreward whitewash rollers
+    float lace = fbm(vec2(vPos.x * 0.55 - uTime * 0.35, vPos.z * 0.72 - uTime * 0.55));
+    float laceFine = fbm(vec2(vPos.x * 1.6 + uTime * 0.22, vPos.z * 1.8 - uTime * 0.75));
+    float foamMask = smoothstep(0.18, 0.62, vFoam * (0.68 + 0.62 * lace) + (vFoam * laceFine * 0.25));
+    // Extra delicate foam veins sliding down wave face
+    float veins = smoothstep(0.68, 0.92, laceFine) * vCrest * 0.38;
+    float finalFoam = clamp(foamMask + veins, 0.0, 1.0);
+
+    vec3 foamCol = uClassic > 0.5 ? vec3(0.96, 0.98, 1.0) : vec3(0.93, 0.96, 0.98);
+    // Faint blue shadow under thick whitewater
+    foamCol *= (0.86 + 0.14 * diff);
+
+    vec3 col = mix(water, foamCol, finalFoam);
+
+    // Thin glassy edge transparency right at shoreline swash (z < 1.2)
+    float alpha = 1.0;
+    if (vPos.z < 1.0) {
+      alpha = smoothstep(-1.4, 0.8, vPos.z);
+    }
+
+    // Distance atmospheric haze
+    float dist = length(uCamPos - vPos);
+    float fog = smoothstep(95.0, 240.0, dist);
+    col = mix(col, uClassic > 0.5 ? vec3(0.62, 0.72, 0.98) : vec3(0.80, 0.88, 0.92), fog);
+
+    gl_FragColor = vec4(col, alpha);
+  }
+`);
+
+/* ---- SPRAY / WHITEWATER PARTICLE SHADER ---- */
+const partProg = createProgram(`
+  attribute vec3 aPos;
+  attribute float aSize;
+  attribute float aAlpha;
+  uniform mat4 uVP;
+  uniform float uPixelRatio;
+  varying float vAlpha;
+  void main() {
+    vec4 clip = uVP * vec4(aPos, 1.0);
+    gl_Position = clip;
+    float dist = max(clip.w, 1.0);
+    gl_PointSize = clamp(aSize * uPixelRatio * 290.0 / dist, 2.0, 96.0);
+    vAlpha = aAlpha;
+  }
+`, `
+  precision mediump float;
+  varying float vAlpha;
+  void main() {
+    vec2 c = gl_PointCoord - 0.5;
+    float d = length(c);
+    if (d > 0.5) discard;
+    float soft = smoothstep(0.5, 0.08, d);
+    gl_FragColor = vec4(0.96, 0.985, 1.0, soft * vAlpha);
+  }
+`);
+
+/* =====================================================================
+   3. PRIMITIVE MESH BUILDERS (Sky Quad, Box, Cylinder, Sphere, Board)
+===================================================================== */
+function makeBuffer(data, usage = gl.STATIC_DRAW) {
+  const b = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, data, usage);
+  return b;
+}
+
+const skyBuf = makeBuffer(new Float32Array([-1,-1, 1,-1, -1,1, 1,1]));
+
+function buildBoxMesh() {
+  const p = [], n = [];
+  const faces = [
+    [[0,0,1],  [-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5]],
+    [[0,0,-1], [.5,-.5,-.5],[-.5,-.5,-.5],[-.5,.5,-.5],[.5,.5,-.5]],
+    [[0,1,0],  [-.5,.5,.5],[.5,.5,.5],[.5,.5,-.5],[-.5,.5,-.5]],
+    [[0,-1,0], [-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,.5]],
+    [[1,0,0],  [.5,-.5,.5],[.5,-.5,-.5],[.5,.5,-.5],[.5,.5,.5]],
+    [[-1,0,0], [-.5,-.5,-.5],[-.5,-.5,.5],[-.5,.5,.5],[-.5,.5,-.5]],
+  ];
+  for (const [nm, a, b, c, d] of faces) {
+    for (const v of [a,b,c, a,c,d]) { p.push(...v); n.push(...nm); }
+  }
+  return { pos: makeBuffer(new Float32Array(p)), norm: makeBuffer(new Float32Array(n)), count: 36 };
+}
+
+function buildSphereMesh(lat = 10, lon = 14) {
+  const p = [], n = [];
+  for (let i = 0; i < lat; i++) {
+    const t0 = (i/lat)*Math.PI, t1 = ((i+1)/lat)*Math.PI;
+    for (let j = 0; j < lon; j++) {
+      const f0 = (j/lon)*Math.PI*2, f1 = ((j+1)/lon)*Math.PI*2;
+      const pt = (t, f) => [Math.sin(t)*Math.cos(f), Math.cos(t), Math.sin(t)*Math.sin(f)];
+      const a = pt(t0,f0), b = pt(t1,f0), c = pt(t1,f1), d = pt(t0,f1);
+      for (const v of [a,b,c, a,c,d]) { p.push(...v); n.push(...v); }
+    }
+  }
+  return { pos: makeBuffer(new Float32Array(p)), norm: makeBuffer(new Float32Array(n)), count: p.length/3 };
+}
+
+function buildSurfboardMesh() {
+  // Sculpted shortboard pointing along +X (nose at +X, tail at -X)
+  const segs = 16;
+  const p = [], n = [];
+  function pushTri(a, b, c) {
+    const e1 = v3.sub(b, a), e2 = v3.sub(c, a);
+    const nm = v3.norm(v3.cross(e1, e2));
+    p.push(...a, ...b, ...c);
+    n.push(...nm, ...nm, ...nm);
+  }
+  for (let i = 0; i < segs; i++) {
+    const u0 = i/segs, u1 = (i+1)/segs;
+    const x0 = lerp(-1.25, 1.35, u0), x1 = lerp(-1.25, 1.35, u1);
+    const w0 = 0.42 * Math.sin(Math.pow(u0, 0.72) * Math.PI);
+    const w1 = 0.42 * Math.sin(Math.pow(u1, 0.72) * Math.PI);
+    // Subtle nose/tail rocker curve
+    const r0 = Math.pow(Math.max(0, u0 - 0.55) / 0.45, 2) * 0.24 + Math.pow(Math.max(0, 0.3 - u0) / 0.3, 2) * 0.08;
+    const r1 = Math.pow(Math.max(0, u1 - 0.55) / 0.45, 2) * 0.24 + Math.pow(Math.max(0, 0.3 - u1) / 0.3, 2) * 0.08;
+    const th = 0.075;
+    // Top deck
+    const a=[x0, r0+th, -w0], b=[x1, r1+th, -w1], c=[x1, r1+th, w1], d=[x0, r0+th, w0];
+    pushTri(a, c, b); pushTri(a, d, c);
+    // Bottom hull
+    const a2=[x0, r0, -w0], b2=[x1, r1, -w1], c2=[x1, r1, w1], d2=[x0, r0, w0];
+    pushTri(a2, b2, c2); pushTri(a2, c2, d2);
+    // Rails
+    pushTri(a, b, b2); pushTri(a, b2, a2);
+    pushTri(d, d2, c2); pushTri(d, c2, c);
+  }
+  return { pos: makeBuffer(new Float32Array(p)), norm: makeBuffer(new Float32Array(n)), count: p.length/3 };
+}
+
+const boxMesh = buildBoxMesh();
+const sphereMesh = buildSphereMesh(9, 12);
+const boardMesh = buildSurfboardMesh();
+
+/* =====================================================================
+   4. BEACH & CONTINUOUS SEABED (ZERO SAND GAPS!)
+   z < 0  => dry beach rising inland
+   z = 0  => shoreline mean water edge (y = 0)
+   z > 0  => slopes monotonically downward under deep ocean
+===================================================================== */
+function beachHeight(z, x = 0) {
+  const gentleCurve = Math.sin(x * 0.018) * 1.1; // subtle natural shoreline curve
+  const zs = z + gentleCurve * smoothstep(-35, 10, -z) * 0.2;
+  if (zs < -12) {
+    // Soft dry sand dunes inland
+    return 1.68 + (-12 - zs) * 0.095 + Math.sin(x * 0.06 + zs * 0.12) * 0.22;
+  } else if (zs <= 24) {
+    // Smooth continuous slope from dry beach straight under water
+    return -0.14 * zs;
+  } else {
+    // Deep ocean floor below surf break
+    return -3.36 - (zs - 24) * 0.055;
+  }
+}
+
+function buildBeachMesh() {
+  const nx = 64, nz = 34;
+  const xMin = -170, xMax = 170;
+  const zMin = -42, zMax = 65;
+  const pos = [], norm = [];
+  const sample = (x, z) => [x, beachHeight(z, x), z];
+  for (let iz = 0; iz < nz; iz++) {
+    const z0 = lerp(zMin, zMax, iz/nz);
+    const z1 = lerp(zMin, zMax, (iz+1)/nz);
+    for (let ix = 0; ix < nx; ix++) {
+      const x0 = lerp(xMin, xMax, ix/nx);
+      const x1 = lerp(xMin, xMax, (ix+1)/nx);
+      const a = sample(x0, z0), b = sample(x1, z0), c = sample(x1, z1), d = sample(x0, z1);
+      const n1 = v3.norm(v3.cross(v3.sub(c, a), v3.sub(b, a)));
+      const n2 = v3.norm(v3.cross(v3.sub(d, a), v3.sub(c, a)));
+      pos.push(...a, ...c, ...b, ...a, ...d, ...c);
+      norm.push(...n1, ...n1, ...n1, ...n2, ...n2, ...n2);
+    }
+  }
+  return { pos: makeBuffer(new Float32Array(pos)), norm: makeBuffer(new Float32Array(norm)), count: pos.length/3 };
+}
+const beachMesh = buildBeachMesh();
+
+/* =====================================================================
+   5. OCEAN WAVE PHYSICS (Big Hollow Peak Offshore, Shrinking Toward Beach!)
+===================================================================== */
+const WAVE = {
+  heroZ: 58,           // Hero big wave sits FAR from beach (no sand gaps!)
+  baseHeight: 7.4,     // User-adjustable wave height
+  effectiveHeight: 7.4,// Driven by Token Bucket energy when linked
+  widthBack: 26,
+  widthFront: 14.5,
+  breakX: -12,         // Peeling lip edge moves right along X
+  peelSpeed: 2.8
+};
+
+// Evaluates exact ocean surface point + foam + crest factor for (x, z) at time t.
+// Guarantees waves smoothly shrink to zero near the beach (z = 0) and NEVER dip below sand!
+function sampleOcean(x, z, t) {
+  // Smooth shoaling envelope: 0 at shoreline (z=0), small in shallows, 100% offshore
+  const shoreEnv = smoothstep(0.0, 26.0, z);
+  const H = WAVE.effectiveHeight;
+
+  // 1) Hero big curling barrel wave centered at WAVE.heroZ
+  const dz = z - WAVE.heroZ;
+  let y = 0, curlZ = 0, foam = 0, crest = 0;
+
+  if (dz > -WAVE.widthFront - 8 && dz < WAVE.widthBack + 12) {
+    // Asymmetrical wave profile: steep face toward beach (-z), smooth slope behind (+z)
+    let profile = 0;
+    if (dz <= 0) {
+      const u = clamp(1 + dz / WAVE.widthFront, 0, 1);
+      profile = Math.pow(u, 1.55);
+    } else {
+      const u = clamp(1 - dz / WAVE.widthBack, 0, 1);
+      profile = Math.pow(u, 1.9);
+    }
+
+    // Slight natural wave shoulder taper far to the left/right edges
+    const heightMod = 1.0 + Math.sin(x * 0.032 - t * 0.25) * 0.09;
+    const localH = H * heightMod;
+    y += profile * localH;
+    crest = clamp(profile, 0, 1);
+
+    // Barrel curl forward (-z) near the upper crest (stronger near & left of breaking edge)
+    const curlFactor = Math.pow(profile, 2.3);
+    const brokenMask = smoothstep(WAVE.breakX + 6.0, WAVE.breakX - 10.0, x); // 1 = breaking/broken, 0 = clean open face
+    curlZ -= curlFactor * localH * (0.42 + 0.30 * brokenMask);
+
+    // Whitewater foam: exploding behind the breaking edge + feathering lip along the crest
+    const lipLine = smoothstep(0.76, 0.99, profile);
+    const curtain = brokenMask * smoothstep(-WAVE.widthFront * 0.95, 2.0, dz) * smoothstep(7.0, -0.5, dz);
+    foam = Math.max(foam, lipLine * (0.48 + 0.52 * brokenMask));
+    foam = Math.max(foam, curtain * 0.95);
+
+    // Secondary turbulence along the bottom of the breaking curtain
+    const impactFoam = brokenMask * Math.exp(-Math.pow((dz + 5.2) / 5.5, 2)) * 0.92;
+    foam = Math.max(foam, impactFoam);
+  }
+
+  // 2) Secondary rollers traveling from surf zone toward beach —
+  //    THEY SHRINK PROGRESSIVELY AS THEY GET CLOSER TO THE SAND!
+  const rollerPeriods = [
+    { zBase: 36, speed: 3.1, amp: 1.55 },
+    { zBase: 19, speed: 2.35, amp: 0.95 },
+    { zBase: 7,  speed: 1.65, amp: 0.35 }
+  ];
+  for (let i = 0; i < rollerPeriods.length; i++) {
+    const r = rollerPeriods[i];
+    // Cyclic wave moving smoothly toward beach (z decreasing toward 0)
+    const rz = ((r.zBase - t * r.speed) % 44 + 44) % 44;
+    const distR = z - rz;
+    const shrink = smoothstep(0.5, 36.0, rz); // MUCH smaller right near shore!
+    const bell = Math.exp(-Math.pow(distR / (2.2 + (1 - shrink) * 1.4), 2));
+    const rh = r.amp * (0.14 + 0.86 * shrink) * (H / 7.4);
+    y += bell * rh;
+    // Gentle whitewash cap on shoreward rollers
+    const rFoam = bell * (0.58 + 0.35 * (1 - shrink));
+    foam = Math.max(foam, rFoam * 0.82);
+  }
+
+  // 3) Swash line gently lapping wet sand right at shoreline (z = -1..4)
+  const swashZ = 0.6 + Math.sin(t * 1.35 + x * 0.05) * 1.4;
+  const swashEdge = Math.exp(-Math.pow((z - swashZ) / 1.45, 2));
+  foam = Math.max(foam, swashEdge * 0.55);
+
+  // 4) Background horizon swells beyond hero wave (z > 76)
+  if (z > 70) {
+    const bgEnv = smoothstep(70, 92, z);
+    y += bgEnv * (Math.sin(z * 0.14 - t * 1.15) * 0.65 + Math.cos(x * 0.08 + z * 0.06 - t * 0.8) * 0.32);
+    foam = Math.max(foam, bgEnv * Math.max(0, Math.sin(z * 0.14 - t * 1.15) - 0.84) * 3.0);
+  }
+
+  // 5) Subtle organic ripples everywhere in ocean
+  y += shoreEnv * (Math.sin(x * 0.16 + t * 1.1) * 0.14 + Math.cos(z * 0.23 - t * 1.4) * 0.11);
+
+  // Multiply vertical displacement by shore damping envelope (0 right at sand!)
+  y *= (0.04 + 0.96 * shoreEnv);
+
+  // ABSOLUTE ZERO SAND-GAP CLAMP: water stays smoothly over sloped sand
+  const bed = beachHeight(z, x);
+  if (y < bed + 0.025) y = bed + 0.025;
+
+  return { x, y, z: z + curlZ, foam: clamp(foam, 0, 1), crest: clamp(crest, 0, 1) };
+}
+
+// Helper for surfer physics to get wave height & slope directly on face
+function waveFaceHeight(x, z, t) {
+  return sampleOcean(x, z, t).y;
+}
+
+/* Dynamic Ocean Mesh Buffers */
+const ONX = 112;
+const ONZ = 62;
+const oceanVerts = ONX * ONZ * 6;
+const oPosArr = new Float32Array(oceanVerts * 3);
+const oNormArr = new Float32Array(oceanVerts * 3);
+const oFoamArr = new Float32Array(oceanVerts);
+const oCrestArr = new Float32Array(oceanVerts);
+
+const oPosBuf = gl.createBuffer();
+const oNormBuf = gl.createBuffer();
+const oFoamBuf = gl.createBuffer();
+const oCrestBuf = gl.createBuffer();
+
+// Precompute non-uniform Z spacing: ultra dense around hero breaking wave & shoreline, sparser far out
+const zGrid = [];
+for (let j = 0; j <= ONZ; j++) {
+  const u = j / ONZ;
+  // Blend dense sampling near shoreline (0..18) and hero wave (42..76)
+  let z;
+  if (u < 0.24) z = lerp(-1.8, 16, u / 0.24);
+  else if (u < 0.42) z = lerp(16, 40, (u - 0.24) / 0.18);
+  else if (u < 0.80) z = lerp(40, 78, (u - 0.42) / 0.38);
+  else z = lerp(78, 185, (u - 0.80) / 0.20);
+  zGrid.push(z);
+}
+
+// Reusable 2D sample grid
+const gP = new Array((ONX + 1) * (ONZ + 1));
+
+function updateOceanMesh(t, centerX) {
+  const xMin = centerX - 108;
+  const xMax = centerX + 108;
+
+  for (let j = 0; j <= ONZ; j++) {
+    const z = zGrid[j];
+    for (let i = 0; i <= ONX; i++) {
+      const x = lerp(xMin, xMax, i / ONX);
+      gP[j * (ONX + 1) + i] = sampleOcean(x, z, t);
+    }
+  }
+
+  let vi = 0;
+  for (let j = 0; j < ONZ; j++) {
+    for (let i = 0; i < ONX; i++) {
+      const a = gP[j * (ONX + 1) + i];
+      const b = gP[j * (ONX + 1) + (i + 1)];
+      const c = gP[(j + 1) * (ONX + 1) + (i + 1)];
+      const d = gP[(j + 1) * (ONX + 1) + i];
+
+      // Compute flat face normals for crisp sparkling water highlights
+      const n1 = v3.norm(v3.cross([c.x - a.x, c.y - a.y, c.z - a.z], [b.x - a.x, b.y - a.y, b.z - a.z]));
+      const n2 = v3.norm(v3.cross([d.x - a.x, d.y - a.y, d.z - a.z], [c.x - a.x, c.y - a.y, c.z - a.z]));
+
+      const tris = [[a, n1], [c, n1], [b, n1], [a, n2], [d, n2], [c, n2]];
+      for (let k = 0; k < 6; k++) {
+        const pt = tris[k][0], nm = tris[k][1];
+        oPosArr[vi * 3] = pt.x;     oPosArr[vi * 3 + 1] = pt.y;     oPosArr[vi * 3 + 2] = pt.z;
+        oNormArr[vi * 3] = nm[0];   oNormArr[vi * 3 + 1] = nm[1];   oNormArr[vi * 3 + 2] = nm[2];
+        oFoamArr[vi] = pt.foam;
+        oCrestArr[vi] = pt.crest;
+        vi++;
+      }
+    }
+  }
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, oPosBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, oPosArr, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, oNormBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, oNormArr, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, oFoamBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, oFoamArr, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, oCrestBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, oCrestArr, gl.DYNAMIC_DRAW);
+}
+
+/* =====================================================================
+   6. SPRAY & ROARING WHITEWATER PARTICLE SYSTEM
+===================================================================== */
+const MAX_PART = 560;
+const parts = [];
+for (let i = 0; i < MAX_PART; i++) {
+  parts.push({ x:0, y:-100, z:0, vx:0, vy:0, vz:0, life:0, maxLife:1, size:1, kind:0 });
+}
+const pPosArr = new Float32Array(MAX_PART * 3);
+const pSizeArr = new Float32Array(MAX_PART);
+const pAlphaArr = new Float32Array(MAX_PART);
+const pPosBuf = gl.createBuffer();
+const pSizeBuf = gl.createBuffer();
+const pAlphaBuf = gl.createBuffer();
+let partCursor = 0;
+
+function spawnPart(x, y, z, vx, vy, vz, life, size, kind = 0) {
+  const p = parts[partCursor];
+  partCursor = (partCursor + 1) % MAX_PART;
+  p.x = x; p.y = y; p.z = z;
+  p.vx = vx; p.vy = vy; p.vz = vz;
+  p.life = life; p.maxLife = life;
+  p.size = size; p.kind = kind;
+}
+
+function updateParticles(dt, t) {
+  const H = WAVE.effectiveHeight;
+  // Continuous roaring whitewater curtain at the breaking section of the hero wave!
+  for (let i = 0; i < 6; i++) {
+    const px = WAVE.breakX - Math.random() * 28 + 3;
+    const pz = WAVE.heroZ - 1.5 - Math.random() * 5.0;
+    const py = H * (0.45 + Math.random() * 0.52);
+    spawnPart(
+      px, py, pz,
+      (Math.random() - 0.5) * 3.2 - 1.2,
+      1.6 + Math.random() * 4.2,
+      -2.5 - Math.random() * 4.5,
+      0.7 + Math.random() * 0.9,
+      1.4 + Math.random() * 2.2,
+      1
+    );
+  }
+  // Delicate blowing lip spray right along the clean wave crest (just like Image 2!)
+  for (let i = 0; i < 4; i++) {
+    const px = WAVE.breakX + Math.random() * 48;
+    const pz = WAVE.heroZ - 1.8 - Math.random() * 1.5;
+    spawnPart(
+      px, H * 0.96, pz,
+      (Math.random() - 0.5) * 1.4,
+      2.4 + Math.random() * 3.5,
+      0.8 + Math.random() * 2.0,
+      0.55 + Math.random() * 0.65,
+      0.9 + Math.random() * 1.5,
+      2
+    );
+  }
+
+  for (let i = 0; i < MAX_PART; i++) {
+    const p = parts[i];
+    if (p.life <= 0) {
+      pAlphaArr[i] = 0;
+      pPosArr[i*3+1] = -999;
+      continue;
+    }
+    p.life -= dt;
+    p.vy -= (p.kind === 2 ? 4.2 : 9.5) * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.z += p.vz * dt;
+    const a = clamp(p.life / p.maxLife, 0, 1);
+    pPosArr[i*3] = p.x; pPosArr[i*3+1] = p.y; pPosArr[i*3+2] = p.z;
+    pSizeArr[i] = p.size * (p.kind === 1 ? (1.25 - a * 0.35) : 1.0);
+    pAlphaArr[i] = a * (p.kind === 1 ? 0.72 : (p.kind === 2 ? 0.48 : 0.85));
+  }
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, pPosBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, pPosArr, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, pSizeBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, pSizeArr, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, pAlphaBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, pAlphaArr, gl.DYNAMIC_DRAW);
+}
+
+/* =====================================================================
+   7. TOKEN BUCKET RATE-LIMITER SIMULATOR
+===================================================================== */
+const tb = {
+  burst: 20,
+  traffic: 10,
+  refill: 12,
+  tokens: 20,
+  allowed: 0,
+  dropped: 0,
+  reqAccum: 0,
+  recentDropFlash: 0,
+  windowAllowed: 0,
+  windowDropped: 0,
+  windowReq: 0,
+  sampleTimer: 0,
+  history: [],
+  linkWave: true
+};
+for (let i = 0; i < 64; i++) tb.history.push({ req: 10, ok: 10, drop: 0 });
+
+const burstSlider = document.getElementById("burstSlider");
+const trafficSlider = document.getElementById("trafficSlider");
+const refillSlider = document.getElementById("refillSlider");
+const waveBaseSlider = document.getElementById("waveBaseSlider");
+const linkWaveChk = document.getElementById("linkWaveChk");
+const sparkCtx = document.getElementById("sparkCanvas").getContext("2d");
+const bucketDotsEl = document.getElementById("bucketDots");
+
+function syncSliderLabels() {
+  document.getElementById("burstVal").textContent = `${tb.burst} tokens`;
+  document.getElementById("trafficVal").textContent = `${tb.traffic} req/s`;
+  document.getElementById("refillVal").textContent = `${tb.refill} tok/s`;
+  document.getElementById("waveBaseVal").textContent = `${WAVE.baseHeight.toFixed(1)}`;
+}
+burstSlider.oninput = () => { tb.burst = +burstSlider.value; tb.tokens = Math.min(tb.tokens, tb.burst); syncSliderLabels(); };
+trafficSlider.oninput = () => { tb.traffic = +trafficSlider.value; syncSliderLabels(); };
+refillSlider.oninput = () => { tb.refill = +refillSlider.value; syncSliderLabels(); };
+waveBaseSlider.oninput = () => { WAVE.baseHeight = +waveBaseSlider.value; syncSliderLabels(); };
+linkWaveChk.onchange = () => { tb.linkWave = linkWaveChk.checked; };
+
+document.getElementById("burstSpikeBtn").onclick = () => {
+  processRequests(25);
+  // Big splash energy pulse when burst hits!
+  for (let i = 0; i < 24; i++) {
+    spawnPart(surfer.x + (Math.random()-0.5)*16, WAVE.effectiveHeight * 0.9, WAVE.heroZ - 2,
+      (Math.random()-0.5)*4, 4 + Math.random()*5, -2 - Math.random()*4, 0.9, 1.8, 1);
+  }
+  playSplash(0.25);
+};
+document.getElementById("resetSimBtn").onclick = () => {
+  tb.tokens = tb.burst; tb.allowed = 0; tb.dropped = 0;
+  tb.history = Array.from({ length: 64 }, () => ({ req: tb.traffic, ok: Math.min(tb.traffic, tb.refill), drop: 0 }));
+};
+
+function processRequests(count) {
+  for (let i = 0; i < count; i++) {
+    tb.windowReq++;
+    if (tb.tokens >= 1) {
+      tb.tokens -= 1;
+      tb.allowed++;
+      tb.windowAllowed++;
+    } else {
+      tb.dropped++;
+      tb.windowDropped++;
+      tb.recentDropFlash = 0.25;
+    }
+  }
+}
+
+function updateTokenBucket(dt) {
+  tb.tokens = Math.min(tb.burst, tb.tokens + tb.refill * dt);
+  tb.reqAccum += tb.traffic * dt;
+  const whole = Math.floor(tb.reqAccum);
+  if (whole > 0) {
+    tb.reqAccum -= whole;
+    processRequests(whole);
+  }
+  if (tb.recentDropFlash > 0) tb.recentDropFlash = Math.max(0, tb.recentDropFlash - dt);
+
+  tb.sampleTimer += dt;
+  if (tb.sampleTimer >= 0.2) {
+    const scale = 1 / tb.sampleTimer;
+    tb.history.push({
+      req: tb.windowReq * scale,
+      ok: tb.windowAllowed * scale,
+      drop: tb.windowDropped * scale
+    });
+    if (tb.history.length > 64) tb.history.shift();
+    tb.windowReq = tb.windowAllowed = tb.windowDropped = 0;
+    tb.sampleTimer = 0;
+    drawSparkline();
+  }
+
+  // Drive wave height subtly from token bucket traffic if linked
+  let targetH = WAVE.baseHeight;
+  if (tb.linkWave) {
+    const trafficEnergy = (tb.traffic / 45) * 2.8;
+    const throttleBoost = tb.recentDropFlash > 0 ? 0.65 : 0;
+    targetH = clamp(WAVE.baseHeight * 0.8 + trafficEnergy + throttleBoost, 3.8, 12.2);
+  }
+  WAVE.effectiveHeight = lerp(WAVE.effectiveHeight, targetH, clamp(dt * 2.2, 0, 1));
+
+  // Update DOM visuals
+  const pct = clamp((tb.tokens / tb.burst) * 100, 0, 100);
+  document.getElementById("bucketWater").style.height = `${pct.toFixed(1)}%`;
+  document.getElementById("bucketCapLabel").textContent = `${Math.floor(tb.tokens)}/${tb.burst}`;
+  document.getElementById("bucketFlash").classList.toggle("on", tb.recentDropFlash > 0.02);
+  document.getElementById("tbDot").classList.toggle("throttling", tb.recentDropFlash > 0.02);
+
+  document.getElementById("statAllowed").textContent = tb.allowed;
+  document.getElementById("statDropped").textContent = tb.dropped;
+  const total = tb.allowed + tb.dropped;
+  const dr = total > 0 ? Math.round((tb.dropped / total) * 100) : 0;
+  document.getElementById("statDropRate").textContent = `${dr}%`;
+  document.getElementById("statWaveM").textContent = `${(WAVE.effectiveHeight * 0.52).toFixed(1)}m`;
+
+  // Render token dots (up to 40 visible for clean layout)
+  const showDots = Math.min(Math.floor(tb.tokens), 40);
+  if (bucketDotsEl.childElementCount !== showDots) {
+    bucketDotsEl.innerHTML = "";
+    for (let i = 0; i < showDots; i++) {
+      const d = document.createElement("span");
+      d.className = "tok-dot";
+      bucketDotsEl.appendChild(d);
+    }
+  }
+}
+
+function drawSparkline() {
+  const W = 260, H = 58;
+  sparkCtx.clearRect(0, 0, W, H);
+  // Subtle grid
+  sparkCtx.strokeStyle = "rgba(255,255,255,0.08)";
+  sparkCtx.lineWidth = 1;
+  sparkCtx.beginPath();
+  sparkCtx.moveTo(0, H/2); sparkCtx.lineTo(W, H/2);
+  sparkCtx.stroke();
+
+  const maxV = Math.max(20, ...tb.history.map(h => Math.max(h.req, h.ok, h.drop)));
+  const drawLine = (key, color) => {
+    sparkCtx.strokeStyle = color;
+    sparkCtx.lineWidth = 1.8;
+    sparkCtx.beginPath();
+    tb.history.forEach((h, i) => {
+      const x = (i / (tb.history.length - 1)) * W;
+      const y = H - 4 - (h[key] / maxV) * (H - 8);
+      if (i === 0) sparkCtx.moveTo(x, y); else sparkCtx.lineTo(x, y);
+    });
+    sparkCtx.stroke();
+  };
+  drawLine("req", "#38bdf8");
+  drawLine("ok", "#34d399");
+  drawLine("drop", "#fb7185");
+}
+
+/* =====================================================================
+   8. OPTIONAL WEB AUDIO (Ocean Surf Ambience + Spray Splash FX)
+===================================================================== */
+let audioCtx = null, audioOn = false, oceanGain = null;
+function initAudio() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const bufSize = audioCtx.sampleRate * 2;
+  const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+  const data = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < bufSize; i++) {
+    const w = Math.random() * 2 - 1;
+    data[i] = (last + 0.02 * w) / 1.02;
+    last = data[i];
+    data[i] *= 2.6;
+  }
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf; src.loop = true;
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = "lowpass"; filter.frequency.value = 380;
+  oceanGain = audioCtx.createGain();
+  oceanGain.gain.value = 0.0;
+  src.connect(filter); filter.connect(oceanGain); oceanGain.connect(audioCtx.destination);
+  src.start();
+}
+function playSplash(vol = 0.16) {
+  if (!audioOn || !audioCtx) return;
+  const dur = 0.35;
+  const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * dur, audioCtx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random()*2 - 1) * (1 - i/d.length);
+  const src = audioCtx.createBufferSource(); src.buffer = buf;
+  const g = audioCtx.createGain(); g.gain.value = vol;
+  const f = audioCtx.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 950;
+  src.connect(f); f.connect(g); g.connect(audioCtx.destination);
+  src.start();
+}
+document.getElementById("audioBtn").onclick = () => {
+  initAudio();
+  audioOn = !audioOn;
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  oceanGain.gain.setTargetAtTime(audioOn ? 0.14 : 0.0, audioCtx.currentTime, 0.25);
+  document.getElementById("audioBtn").textContent = audioOn ? "🔊" : "🔇";
+};
+
+/* =====================================================================
+   9. SURFER PHYSICS & MANEUVER / TRICK SCORING (NO RINGS!)
+===================================================================== */
+const keys = {};
+const surfer = {
+  x: 10,
+  y: 4,
+  z: WAVE.heroZ - 8,
+  vx: 11.5,
+  vy: 0,
+  vz: 0,
+  yaw: 0.18,      // riding angle along wave face (+X)
+  pitch: -0.22,
+  roll: 0.28,
+  spinAngle: 0,
+  airborne: false,
+  grabPose: 0,    // 0 none, 1 indy grab, 2 tail grab
+  crouch: 0.25,
+  wipeoutTimer: 0,
+  score: 0,
+  best: 0,
+  comboPts: 0,
+  comboMult: 1,
+  comboDecay: 0,
+  tubeTime: 0,
+  lastTrickTime: 0,
+  lastCarveDir: 0,
+  turnCooldown: 0,
+  sessionTime: 180
+};
+
+let bannerTimer = 0;
+function showTrick(label, pts, mult, kind = "") {
+  const b = document.getElementById("trickBanner");
+  b.className = "trick-banner show" + (kind ? " " + kind : "");
+  b.textContent = pts > 0 ? `${label}  +${pts}${mult > 1 ? " x" + mult : ""}` : label;
+  bannerTimer = 1.6;
+}
+function addTrick(label, basePts, kind = "") {
+  if (surfer.wipeoutTimer > 0) return;
+  surfer.comboPts += basePts;
+  surfer.comboMult = Math.min(12, surfer.comboMult + 1);
+  surfer.comboDecay = 3.2;
+  surfer.lastTrickTime = 0;
+  showTrick(label, basePts, surfer.comboMult, kind);
+  playSplash(0.14);
+}
+function bankCombo() {
+  if (surfer.comboPts > 0) {
+    surfer.score += Math.round(surfer.comboPts * surfer.comboMult);
+    if (surfer.score > surfer.best) surfer.best = surfer.score;
+    surfer.comboPts = 0;
+    surfer.comboMult = 1;
+    surfer.comboDecay = 0;
+  }
+}
+
+function updateSurfer(dt, t) {
+  // Keep peeling break line marching with the surfer so there's always an epic wave wall!
+  const relToBreak = surfer.x - WAVE.breakX;
+  if (relToBreak > 28) WAVE.breakX = surfer.x - 28;
+  if (relToBreak < -14) WAVE.breakX = surfer.x + 14;
+  WAVE.breakX += WAVE.peelSpeed * dt;
+
+  // Session countdown timer
+  surfer.sessionTime -= dt;
+  if (surfer.sessionTime <= 0) surfer.sessionTime = 180;
+  const mm = Math.floor(surfer.sessionTime / 60).toString().padStart(2, "0");
+  const ss = Math.floor(surfer.sessionTime % 60).toString().padStart(2, "0");
+  document.getElementById("timerDisplay").textContent = `${mm}:${ss}`;
+
+  if (bannerTimer > 0) {
+    bannerTimer -= dt;
+    if (bannerTimer <= 0) document.getElementById("trickBanner").classList.remove("show");
+  }
+
+  // Wipeout recovery
+  if (surfer.wipeoutTimer > 0) {
+    surfer.wipeoutTimer -= dt;
+    surfer.vx = lerp(surfer.vx, 6, dt * 3);
+    surfer.roll += dt * 4.5;
+    const wy = waveFaceHeight(surfer.x, surfer.z, t);
+    surfer.y = wy - 0.15;
+    if (surfer.wipeoutTimer <= 0) {
+      surfer.x = WAVE.breakX + 10;
+      surfer.z = WAVE.heroZ - 7;
+      surfer.vx = 11.5;
+      surfer.roll = 0.2;
+      surfer.pitch = -0.1;
+      surfer.spinAngle = 0;
+    }
+    return;
+  }
+
+  const inLeft  = (keys["ArrowLeft"]  || keys["KeyA"] || touch.left);
+  const inRight = (keys["ArrowRight"] || keys["KeyD"] || touch.right);
+  const inUp    = (keys["ArrowUp"]    || keys["KeyW"]);
+  const inDown  = (keys["ArrowDown"]  || keys["KeyS"]);
+  const inJump  = (keys["Space"]      || touch.jump);
+  const inGrab  = (keys["KeyJ"]       || touch.trick);
+  const inSpin  = (keys["KeyK"]);
+
+  const carveDir = (inRight ? 1 : 0) - (inLeft ? 1 : 0);
+  const elevDir  = (inUp ? 1 : 0) - (inDown ? 1 : 0); // +1 climb to lip, -1 drop to trough
+
+  const H = WAVE.effectiveHeight;
+  const waveSample = sampleOcean(surfer.x, surfer.z, t);
+  const minZ = WAVE.heroZ - WAVE.widthFront + 1.5;
+  const maxZ = WAVE.heroZ - 1.2;
+
+  if (!surfer.airborne) {
+    // Smooth surfing along the wave face
+    // Dropping down builds speed; climbing spends speed for height
+    surfer.z += elevDir * 11.5 * dt;
+    surfer.z = clamp(surfer.z, minZ, maxZ);
+
+    // Base wave-riding speed faster in mid/lower face
+    const heightRatio = clamp((surfer.z - minZ) / (maxZ - minZ), 0, 1); // 0 = trough, 1 = high lip
+    const gravityPush = (1.0 - heightRatio) * 8.5;
+    let targetVx = 10.2 + gravityPush * 0.55 + (inRight ? 4.2 : 0) - (inLeft ? 7.0 : 0);
+    // Boost from pumping down
+    if (elevDir < 0) targetVx += 3.5;
+    surfer.vx = lerp(surfer.vx, clamp(targetVx, 3.5, 22.5), dt * 3.2);
+    surfer.x += surfer.vx * dt;
+
+    // Position tightly on the water surface
+    surfer.y = waveSample.y + 0.14;
+
+    // Compute local wave slope for realistic board banking & pitch
+    const sx2 = sampleOcean(surfer.x + 0.8, surfer.z, t);
+    const sz2 = sampleOcean(surfer.x, surfer.z + 0.8, t);
+    const slopeZ = (sz2.y - waveSample.y) / 0.8;
+    const slopeX = (sx2.y - waveSample.y) / 0.8;
+    surfer.pitch = lerp(surfer.pitch, clamp(slopeX * 0.65 + elevDir * 0.25, -0.55, 0.55), dt * 10);
+    surfer.roll = lerp(surfer.roll, clamp(-slopeZ * 0.62 - carveDir * 0.42, -0.95, 0.95), dt * 10);
+    surfer.yaw = lerp(surfer.yaw, carveDir * 0.42 + elevDir * 0.16, dt * 8);
+    surfer.spinAngle = 0;
+    surfer.grabPose = 0;
+    surfer.crouch = lerp(surfer.crouch, heightRatio < 0.25 ? 0.55 : (elevDir < 0 ? 0.45 : 0.22), dt * 8);
+
+    // Spray wake ribbon shooting off the surfboard tail!
+    const speedNorm = clamp(surfer.vx / 18, 0.3, 1.3);
+    const sprayAmt = (inLeft || inRight || elevDir !== 0) ? 4 : 2;
+    for (let i = 0; i < sprayAmt; i++) {
+      spawnPart(
+        surfer.x - 1.1, surfer.y + 0.1, surfer.z + 0.1,
+        -surfer.vx * 0.25 + (Math.random()-0.5)*1.5,
+        1.2 + Math.random() * 2.4 * speedNorm,
+        (elevDir * -1.4) + (Math.random()-0.5)*1.8,
+        0.35 + Math.random() * 0.28,
+        0.48 + Math.random() * 0.62,
+        0
+      );
+    }
+
+    // ---- Automatic Skill-Based Maneuver Detection ----
+    surfer.turnCooldown = Math.max(0, surfer.turnCooldown - dt);
+
+    // 1) TUBE / BARREL RIDE when tucked right behind the breaking curtain!
+    const distBehindBreak = WAVE.breakX - surfer.x;
+    if (distBehindBreak > -2.5 && distBehindBreak < 14 && heightRatio > 0.28 && heightRatio < 0.85) {
+      surfer.tubeTime += dt;
+      if (surfer.tubeTime > 0.65) {
+        surfer.comboPts += Math.round(dt * 180);
+        surfer.comboDecay = 2.8;
+        if (Math.floor(surfer.tubeTime * 2) !== Math.floor((surfer.tubeTime - dt) * 2)) {
+          surfer.comboMult = Math.min(12, surfer.comboMult + 1);
+          showTrick("TUBE RIDE!", Math.round(180), surfer.comboMult, "tube");
+        }
+      }
+    } else {
+      surfer.tubeTime = 0;
+    }
+
+    // 2) BOTTOM TURN (fast deep carve low in trough)
+    if (heightRatio < 0.22 && surfer.vx > 11.5 && elevDir > 0 && surfer.turnCooldown <= 0) {
+      addTrick("BOTTOM TURN", 180);
+      surfer.turnCooldown = 1.6;
+    }
+
+    // 3) TOP TURN / SNAP (sharp carve high near lip)
+    if (heightRatio > 0.72 && (inLeft || elevDir < 0) && surfer.turnCooldown <= 0) {
+      addTrick("TOP TURN SNAP!", 380);
+      surfer.turnCooldown = 1.5;
+      for (let i = 0; i < 16; i++) {
+        spawnPart(surfer.x, surfer.y + 0.3, surfer.z,
+          -3 + Math.random()*3, 3.5 + Math.random()*4.5, -2.5 + Math.random()*3, 0.75, 1.0, 0);
+      }
+    }
+
+    // 4) FLOATER (gliding right along the upper crest)
+    if (heightRatio > 0.86 && surfer.vx > 8.5 && surfer.turnCooldown <= 0) {
+      addTrick("LIP FLOATER", 320);
+      surfer.turnCooldown = 1.8;
+    }
+
+    // 5) CUTBACK (quick direction change on the face)
+    if (carveDir !== 0 && surfer.lastCarveDir !== 0 && carveDir !== surfer.lastCarveDir && surfer.vx > 10.5 && surfer.turnCooldown <= 0) {
+      addTrick("CUTBACK!", 290);
+      surfer.turnCooldown = 1.4;
+    }
+    if (carveDir !== 0) surfer.lastCarveDir = carveDir;
+
+    // 6) Launch BIG AIR off the lip with SPACE!
+    if (inJump) {
+      const lipBonus = heightRatio > 0.55 ? 1.38 : 1.0;
+      surfer.airborne = true;
+      surfer.vy = (9.2 + surfer.vx * 0.24) * lipBonus;
+      surfer.vz = heightRatio > 0.6 ? -2.2 : 0;
+      surfer.crouch = 0.08;
+      surfer.airSpinTotal = 0;
+      surfer.airDidGrab = false;
+      playSplash(0.18);
+      for (let i = 0; i < 14; i++) {
+        spawnPart(surfer.x, surfer.y, surfer.z,
+          (Math.random()-0.5)*3, 2.5 + Math.random()*3.5, (Math.random()-0.5)*3, 0.6, 0.8, 0);
+      }
+      if (heightRatio > 0.62) addTrick("AIR LAUNCH!", 260);
+    }
+
+    // Combo decay timer banks combo cleanly
+    if (surfer.comboDecay > 0) {
+      surfer.comboDecay -= dt;
+      if (surfer.comboDecay <= 0) bankCombo();
+    }
+  } else {
+    // ---- AIRBORNE TRICK PHYSICS ----
+    surfer.vy -= 18.5 * dt;
+    surfer.y += surfer.vy * dt;
+    surfer.x += surfer.vx * dt;
+    surfer.z = clamp(surfer.z + surfer.vz * dt, minZ, maxZ);
+
+    // Mid-air spins & grabs
+    if (inSpin || inLeft || inRight) {
+      const spinRate = inSpin ? 10.5 : (inRight ? 6.2 : -6.2);
+      surfer.spinAngle += spinRate * dt;
+      surfer.airSpinTotal = (surfer.airSpinTotal || 0) + Math.abs(spinRate * dt);
+    }
+    if (inGrab) {
+      surfer.grabPose = 1;
+      surfer.crouch = lerp(surfer.crouch, 0.72, dt * 12);
+      if (!surfer.airDidGrab) {
+        surfer.airDidGrab = true;
+        addTrick("INDY GRAB!", 420);
+      }
+    } else {
+      surfer.grabPose = 0;
+    }
+
+    surfer.pitch = lerp(surfer.pitch, clamp(surfer.vy * 0.055, -0.5, 0.65), dt * 8);
+    surfer.roll = lerp(surfer.roll, inGrab ? 0.45 : 0.08, dt * 6);
+
+    // Landing check
+    const landY = waveSample.y + 0.12;
+    if (surfer.y <= landY && surfer.vy < 0) {
+      surfer.y = landY;
+      surfer.airborne = false;
+      const spins = Math.floor((surfer.airSpinTotal || 0) / (Math.PI * 1.45));
+      if (spins >= 1) {
+        addTrick(spins >= 2 ? "DOUBLE 360° AIR!" : "360° AIR!", spins * 650);
+      } else if (surfer.airDidGrab) {
+        addTrick("CLEAN LANDING!", 220);
+      }
+      // Big splash on landing
+      for (let i = 0; i < 20; i++) {
+        spawnPart(surfer.x, surfer.y, surfer.z,
+          (Math.random()-0.5)*5, 2.2 + Math.random()*4.2, (Math.random()-0.5)*4, 0.7, 1.0, 0);
+      }
+      playSplash(0.24);
+      surfer.spinAngle = 0;
+      surfer.airSpinTotal = 0;
+      surfer.grabPose = 0;
+    }
+  }
+
+  // HUD updates
+  const kmh = clamp(surfer.vx * 3.15 + Math.abs(surfer.vy) * 0.85, 8, 68);
+  const kmhInt = Math.floor(kmh);
+  const kmhDec = Math.floor((kmh - kmhInt) * 10);
+  document.getElementById("speedInt").textContent = kmhInt;
+  document.getElementById("speedDec").textContent = `.${kmhDec}`;
+  const deg = Math.round(Math.abs(surfer.roll * 57.3));
+  document.getElementById("angleText").textContent = `${deg}°`;
+  document.getElementById("scoreVal").textContent = surfer.score.toLocaleString("pt-BR");
+  document.getElementById("bestVal").textContent = surfer.best.toLocaleString("pt-BR");
+  document.getElementById("comboVal").textContent = surfer.comboPts > 0 ? `${surfer.comboPts}×${surfer.comboMult}` : "—";
+}
+
+/* =====================================================================
+   10. RENDERING HELPERS (Surfer + Inverted Reflection + Environment)
+===================================================================== */
+function drawMesh(mesh, modelMat, vp, color, lightDir, alpha = 1.0, emissive = 0.0) {
+  gl.useProgram(meshProg);
+  const aPos = gl.getAttribLocation(meshProg, "aPos");
+  const aNorm = gl.getAttribLocation(meshProg, "aNorm");
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.pos);
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.norm);
+  gl.enableVertexAttribArray(aNorm);
+  gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 0, 0);
+  gl.uniformMatrix4fv(gl.getUniformLocation(meshProg, "uVP"), false, vp);
+  gl.uniformMatrix4fv(gl.getUniformLocation(meshProg, "uModel"), false, modelMat);
+  gl.uniform3fv(gl.getUniformLocation(meshProg, "uColor"), color);
+  gl.uniform3fv(gl.getUniformLocation(meshProg, "uLightDir"), lightDir);
+  gl.uniform1f(gl.getUniformLocation(meshProg, "uAlpha"), alpha);
+  gl.uniform1f(gl.getUniformLocation(meshProg, "uEmissive"), emissive);
+  gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+}
+
+function drawSurfer(vp, lightDir, isReflection = false) {
+  const s = surfer;
+  const scaleY = isReflection ? -0.82 : 1.0;
+  const alpha = isReflection ? 0.24 : 1.0;
+  const basePos = isReflection ? [s.x, 0.04, s.z - 8.0] : [s.x, s.y, s.z];
+
+  let root = mat4Translate(basePos[0], basePos[1], basePos[2]);
+  root = mat4Mul(root, mat4Scale(1.18, 1.18 * scaleY, 1.18));
+  root = mat4Mul(root, mat4RotY(s.yaw + s.spinAngle));
+  root = mat4Mul(root, mat4RotZ(s.pitch));
+  root = mat4Mul(root, mat4RotX(s.roll));
+
+  const skin = [0.83, 0.56, 0.39];
+  const shorts = isReflection ? [0.15, 0.22, 0.30] : (camMode === 1 ? [0.16, 0.78, 0.28] : [0.92, 0.94, 0.96]);
+  const hair = [0.24, 0.14, 0.08];
+  const boardCol = [0.96, 0.98, 0.99];
+  const stripeCol = camMode === 1 ? [0.88, 0.95, 0.14] : [0.10, 0.65, 0.88];
+
+  // Surfboard
+  drawMesh(boardMesh, root, vp, boardCol, lightDir, alpha, 0.06);
+  // Graphic nose stripe
+  let stripe = mat4Mul(root, mat4Translate(0.35, 0.12, 0));
+  stripe = mat4Mul(stripe, mat4Scale(1.15, 0.03, 0.22));
+  drawMesh(boxMesh, stripe, vp, stripeCol, lightDir, alpha, 0.1);
+
+  const crouchY = s.crouch * 0.24;
+  // Legs (sleek rounded athletic surfing stance)
+  for (const side of [-1, 1]) {
+    let footX = side * 0.38;
+    let calf = mat4Mul(root, mat4Translate(footX, 0.34 - crouchY * 0.4, side * 0.04));
+    calf = mat4Mul(calf, mat4RotZ(side * (0.24 + s.crouch * 0.28)));
+    calf = mat4Mul(calf, mat4Scale(0.09, 0.29 - crouchY * 0.2, 0.09));
+    drawMesh(sphereMesh, calf, vp, skin, lightDir, alpha);
+
+    let thigh = mat4Mul(root, mat4Translate(footX * 0.62, 0.72 - crouchY * 0.85, side * 0.04));
+    thigh = mat4Mul(thigh, mat4RotZ(-side * 0.28));
+    thigh = mat4Mul(thigh, mat4Scale(0.115, 0.27, 0.11));
+    drawMesh(sphereMesh, thigh, vp, shorts, lightDir, alpha);
+  }
+
+  // Pelvis / Boardshorts
+  let pelvis = mat4Mul(root, mat4Translate(0.02, 0.92 - crouchY, 0));
+  pelvis = mat4Mul(pelvis, mat4Scale(0.24, 0.16, 0.18));
+  drawMesh(sphereMesh, pelvis, vp, shorts, lightDir, alpha);
+
+  // Torso (athletic lean forward into the carve!)
+  let torso = mat4Mul(root, mat4Translate(0.08, 1.30 - crouchY, 0.04));
+  torso = mat4Mul(torso, mat4RotZ(-0.22 - s.crouch * 0.2));
+  torso = mat4Mul(torso, mat4Scale(0.24, 0.34, 0.16));
+  drawMesh(sphereMesh, torso, vp, skin, lightDir, alpha);
+
+  // Head & Hair
+  let head = mat4Mul(root, mat4Translate(0.18, 1.72 - crouchY, 0.07));
+  head = mat4Mul(head, mat4Scale(0.18, 0.20, 0.17));
+  drawMesh(sphereMesh, head, vp, skin, lightDir, alpha);
+  let hairM = mat4Mul(root, mat4Translate(0.16, 1.80 - crouchY, 0.06));
+  hairM = mat4Mul(hairM, mat4Scale(0.19, 0.13, 0.18));
+  drawMesh(sphereMesh, hairM, vp, hair, lightDir, alpha);
+
+  // Arms stretched naturally outward/low for surfing balance (or rail grab in mid-air!)
+  const grab = s.grabPose > 0;
+  let armL = mat4Mul(root, mat4Translate(-0.34, 1.38 - crouchY, grab ? 0.20 : -0.14));
+  armL = mat4Mul(armL, mat4RotZ(grab ? 2.15 : -1.25));
+  armL = mat4Mul(armL, mat4RotX(grab ? 0.65 : -0.25));
+  armL = mat4Mul(armL, mat4Scale(0.075, 0.34, 0.075));
+  drawMesh(sphereMesh, armL, vp, skin, lightDir, alpha);
+
+  let armR = mat4Mul(root, mat4Translate(0.46, 1.34 - crouchY, 0.12));
+  armR = mat4Mul(armR, mat4RotZ(1.18));
+  armR = mat4Mul(armR, mat4RotX(0.22));
+  armR = mat4Mul(armR, mat4Scale(0.075, 0.34, 0.075));
+  drawMesh(sphereMesh, armR, vp, skin, lightDir, alpha);
+}
+
+/* =====================================================================
+   11. CAMERA PRESETS (Image 2 Pro, Image 1 Classic, Beach Overview, Chase)
+===================================================================== */
+let camMode = 0;
+let orbitYaw = 0, orbitPitch = 0, orbitZoom = 1;
+const touch = { left: false, right: false, jump: false, trick: false };
+
+function setCamMode(m) {
+  camMode = m;
+  orbitYaw = 0; orbitPitch = 0; orbitZoom = 1;
+  document.querySelectorAll("[data-cam]").forEach(b => b.classList.toggle("active", +b.dataset.cam === m));
+  document.body.classList.toggle("classic-hud", m === 1);
+}
+document.querySelectorAll("[data-cam]").forEach(b => b.onclick = () => setCamMode(+b.dataset.cam));
+
+function getCamera() {
+  const s = surfer;
+  const H = WAVE.effectiveHeight;
+  let eye, target, fov;
+
+  if (camMode === 0) {
+    // IMAGE 2 STYLE: Dramatic low down-the-line view across glassy foreground trough
+    // into towering hollow wave wall with exploding whitewater on the right/back!
+    eye = [s.x + 15.5, 2.35, WAVE.heroZ - 26.5];
+    target = [s.x - 3.5, H * 0.50, WAVE.heroZ - 1.5];
+    fov = 48;
+  } else if (camMode === 1) {
+    // IMAGE 1 STYLE: Classic side-on retro view straight into big curling wave face
+    eye = [s.x + 0.5, 4.2, WAVE.heroZ - 26.0];
+    target = [s.x + 0.2, H * 0.48, WAVE.heroZ + 2.0];
+    fov = 50;
+  } else if (camMode === 2) {
+    // BEACH & LINEUP OVERVIEW: Shows sandy beach sloping seamlessly into shrinking waves!
+    eye = [s.x + 36, 15.5, -24];
+    target = [s.x - 4, 1.8, 38];
+    fov = 52;
+  } else {
+    // CHASE CAM: Dynamic behind-the-surfer barrel angle
+    eye = [s.x - 10.5, s.y + 3.2, s.z - 5.2];
+    target = [s.x + 12.0, s.y + 0.6, s.z + 2.5];
+    fov = 56;
+  }
+
+  // Apply interactive drag orbit & zoom offset
+  const rel = v3.sub(eye, target);
+  const r = Math.hypot(rel[0], rel[1], rel[2]) * orbitZoom;
+  const baseYaw = Math.atan2(rel[0], rel[2]) + orbitYaw;
+  const basePitch = clamp(Math.asin(clamp(rel[1] / (Math.hypot(rel[0], rel[1], rel[2]) || 1), -0.95, 0.95)) + orbitPitch, -0.18, 1.15);
+  const finalEye = [
+    target[0] + r * Math.cos(basePitch) * Math.sin(baseYaw),
+    Math.max(0.85, target[1] + r * Math.sin(basePitch)),
+    target[2] + r * Math.cos(basePitch) * Math.cos(baseYaw)
+  ];
+  return { eye: finalEye, target, fov: fov * Math.PI / 180 };
+}
+
+/* Pointer orbit & wheel zoom */
+let dragging = false, lastPX = 0, lastPY = 0;
+canvas.addEventListener("pointerdown", e => { dragging = true; lastPX = e.clientX; lastPY = e.clientY; });
+window.addEventListener("pointerup", () => dragging = false);
+window.addEventListener("pointermove", e => {
+  if (!dragging) return;
+  orbitYaw -= (e.clientX - lastPX) * 0.005;
+  orbitPitch = clamp(orbitPitch + (e.clientY - lastPY) * 0.004, -0.5, 0.8);
+  lastPX = e.clientX; lastPY = e.clientY;
+});
+canvas.addEventListener("wheel", e => {
+  orbitZoom = clamp(orbitZoom + e.deltaY * 0.0008, 0.55, 2.0);
+}, { passive: true });
+
+/* Keyboard & UI controls */
+window.addEventListener("keydown", e => {
+  keys[e.code] = true;
+  if (e.code === "Space") e.preventDefault();
+  if (e.code === "Digit1") setCamMode(0);
+  if (e.code === "Digit2") setCamMode(1);
+  if (e.code === "Digit3") setCamMode(2);
+  if (e.code === "Digit4") setCamMode(3);
+  if (e.code === "KeyC") setCamMode((camMode + 1) % 4);
+  if (e.code === "KeyR") { surfer.score = 0; surfer.comboPts = 0; surfer.comboMult = 1; }
+});
+window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+const bindTouch = (id, key) => {
+  const el = document.getElementById(id);
+  el.addEventListener("pointerdown", e => { e.preventDefault(); touch[key] = true; });
+  el.addEventListener("pointerup", () => touch[key] = false);
+  el.addEventListener("pointerleave", () => touch[key] = false);
+};
+bindTouch("tLeft", "left"); bindTouch("tRight", "right");
+bindTouch("tJump", "jump"); bindTouch("tTrick", "trick");
+
+const tbPanel = document.getElementById("tbPanel");
+const tbToggleBtn = document.getElementById("tbToggleBtn");
+tbToggleBtn.onclick = () => {
+  const closed = tbPanel.classList.toggle("collapsed");
+  tbToggleBtn.classList.toggle("active", !closed);
+};
+document.getElementById("tbCloseBtn").onclick = () => {
+  tbPanel.classList.add("collapsed");
+  tbToggleBtn.classList.remove("active");
+};
+
+/* Self-download button */
+document.getElementById("downloadBtn").onclick = () => {
+  const html = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "token-bucket-surf.html";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+};
+
+/* =====================================================================
+   12. MAIN RENDER LOOP
+===================================================================== */
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.floor(window.innerWidth * dpr);
+  const h = Math.floor(window.innerHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w; canvas.height = h;
+    gl.viewport(0, 0, w, h);
+  }
+  return dpr;
+}
+
+const lightDir = [0.45, 0.72, -0.52];
+let lastTime = performance.now();
+let simTime = 0;
+syncSliderLabels();
+drawSparkline();
+
+// Seed some particles immediately so frame 1 looks alive and dramatic!
+for (let k = 0; k < 45; k++) updateParticles(0.03, k * 0.03);
+
+function frame(now) {
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+  simTime += dt;
+
+  const dpr = resize();
+  updateTokenBucket(dt);
+  updateSurfer(dt, simTime);
+  updateOceanMesh(simTime, surfer.x);
+  updateParticles(dt, simTime);
+
+  const cam = getCamera();
+  const aspect = canvas.width / Math.max(1, canvas.height);
+  const proj = mat4Perspective(cam.fov, aspect, 0.4, 340);
+  const view = mat4LookAt(cam.eye, cam.target, [0, 1, 0]);
+  const vp = mat4Mul(proj, view);
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  // 1) Sky Dome
+  gl.depthMask(false);
+  gl.useProgram(skyProg);
+  gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
+  const saPos = gl.getAttribLocation(skyProg, "aPos");
+  gl.enableVertexAttribArray(saPos);
+  gl.vertexAttribPointer(saPos, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform1f(gl.getUniformLocation(skyProg, "uMode"), camMode === 1 ? 1.0 : 0.0);
+  gl.uniform3fv(gl.getUniformLocation(skyProg, "uSunDir"), lightDir);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.depthMask(true);
+
+  // 2) Continuous Sloped Beach (z < 0 dry sand -> slopes seamlessly under water!)
+  gl.useProgram(beachProg);
+  const baPos = gl.getAttribLocation(beachProg, "aPos");
+  const baNorm = gl.getAttribLocation(beachProg, "aNorm");
+  gl.bindBuffer(gl.ARRAY_BUFFER, beachMesh.pos);
+  gl.enableVertexAttribArray(baPos);
+  gl.vertexAttribPointer(baPos, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, beachMesh.norm);
+  gl.enableVertexAttribArray(baNorm);
+  gl.vertexAttribPointer(baNorm, 3, gl.FLOAT, false, 0, 0);
+  gl.uniformMatrix4fv(gl.getUniformLocation(beachProg, "uVP"), false, vp);
+  gl.uniform1f(gl.getUniformLocation(beachProg, "uTime"), simTime);
+  gl.uniform3fv(gl.getUniformLocation(beachProg, "uLightDir"), lightDir);
+  gl.uniform3fv(gl.getUniformLocation(beachProg, "uCamPos"), cam.eye);
+  gl.drawArrays(gl.TRIANGLES, 0, beachMesh.count);
+
+  // 3) Ocean & Towering Hollow Breaking Wave
+  gl.useProgram(oceanProg);
+  const oaPos = gl.getAttribLocation(oceanProg, "aPos");
+  const oaNorm = gl.getAttribLocation(oceanProg, "aNorm");
+  const oaFoam = gl.getAttribLocation(oceanProg, "aFoam");
+  const oaCrest = gl.getAttribLocation(oceanProg, "aCrest");
+  gl.bindBuffer(gl.ARRAY_BUFFER, oPosBuf);
+  gl.enableVertexAttribArray(oaPos);
+  gl.vertexAttribPointer(oaPos, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, oNormBuf);
+  gl.enableVertexAttribArray(oaNorm);
+  gl.vertexAttribPointer(oaNorm, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, oFoamBuf);
+  gl.enableVertexAttribArray(oaFoam);
+  gl.vertexAttribPointer(oaFoam, 1, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, oCrestBuf);
+  gl.enableVertexAttribArray(oaCrest);
+  gl.vertexAttribPointer(oaCrest, 1, gl.FLOAT, false, 0, 0);
+  gl.uniformMatrix4fv(gl.getUniformLocation(oceanProg, "uVP"), false, vp);
+  gl.uniform1f(gl.getUniformLocation(oceanProg, "uTime"), simTime);
+  gl.uniform1f(gl.getUniformLocation(oceanProg, "uClassic"), camMode === 1 ? 1.0 : 0.0);
+  gl.uniform3fv(gl.getUniformLocation(oceanProg, "uLightDir"), lightDir);
+  gl.uniform3fv(gl.getUniformLocation(oceanProg, "uCamPos"), cam.eye);
+  gl.drawArrays(gl.TRIANGLES, 0, oceanVerts);
+
+  // 4) Surfer + subtle glassy reflection in Pro View (just like Image 2!)
+  if (camMode === 0) drawSurfer(vp, lightDir, true);
+  drawSurfer(vp, lightDir, false);
+
+  // 5) Roaring Whitewater Curtain & Carving Spray Particles
+  gl.depthMask(false);
+  gl.useProgram(partProg);
+  const paPos = gl.getAttribLocation(partProg, "aPos");
+  const paSize = gl.getAttribLocation(partProg, "aSize");
+  const paAlpha = gl.getAttribLocation(partProg, "aAlpha");
+  gl.bindBuffer(gl.ARRAY_BUFFER, pPosBuf);
+  gl.enableVertexAttribArray(paPos);
+  gl.vertexAttribPointer(paPos, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, pSizeBuf);
+  gl.enableVertexAttribArray(paSize);
+  gl.vertexAttribPointer(paSize, 1, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, pAlphaBuf);
+  gl.enableVertexAttribArray(paAlpha);
+  gl.vertexAttribPointer(paAlpha, 1, gl.FLOAT, false, 0, 0);
+  gl.uniformMatrix4fv(gl.getUniformLocation(partProg, "uVP"), false, vp);
+  gl.uniform1f(gl.getUniformLocation(partProg, "uPixelRatio"), dpr);
+  gl.drawArrays(gl.POINTS, 0, MAX_PART);
+  gl.depthMask(true);
+
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
