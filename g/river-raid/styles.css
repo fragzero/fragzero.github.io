@@ -1,65 +1,14 @@
-body {
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    height: 100vh;
-    background-color: rgba(0,255,0);
-    font-family: Arial, sans-serif;
-    color: white;
-    text-align: center;
-    position: relative;  /* Add this to make absolute positioning work */
-}
-
-canvas {
-    display: block;
-}
-
-.game-info {
-    margin-bottom: 20px;
-    background-color: rgba(0, 0, 0, 0.5);
-    padding: 20px;
-    border-radius: 10px;
-    max-width: 600px;
-    text-align: left;
-}
-
-h1 {
-    margin-bottom: 20px;
-    text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
-}
-
-.legend {
-    position: fixed;  /* Change from absolute to fixed */
-    bottom: 20px;
-    left: 20px;
-    background-color: rgba(0, 0, 0, 0.7);
-    padding: 15px;
-    border-radius: 10px;
-    margin-top: 20px;
-    text-align: left;
-    max-width: 600px;
-    z-index: 1000;
-}
-
-.legend-item {
-    margin: 10px 0;
-    display: flex;
-    align-items: center;
-}
-
-.legend-icon {
-    width: 30px;
-    height: 30px;
-    margin-right: 15px;
-    background-color: white;
-    display: inline-block;
-}
-
-.legend-text {
-    display: inline-block;
-    vertical-align: middle;
-}
+body { margin:0; background:#101018; color:white; font:bold 15px monospace; display:grid; justify-items:center; align-content:center; min-height:100dvh }
+main,section { width:min(100vw, 50dvh, 520px); position:relative; container-type:inline-size }
+canvas { display:block; width:100%; image-rendering:pixelated }
+footer { background:#aeaab0; color:#fff622; border-top:4px solid black; padding:0 10% 2%; font:bold 7cqw monospace; text-align:right }
+#gauge { margin-left:auto; width:76%; border:1.4cqw solid black; display:flex; justify-content:space-between; position:relative; color:black; padding:2% 5%; line-height:1 }
+i { position:absolute; background:#ffff8d; width:4%; top:0; bottom:0; left:96% }
+nav { display:flex; justify-content:space-between; margin-top:2%; font-size:5cqw; letter-spacing:.3cqw }
+a { color:#22202a; text-decoration:none }
+aside { position:absolute; top:35%; width:100%; background:#100e23eb; text-align:center; padding:6% 0; font-size:8cqw; color:#fff622 }
+small { display:block; font-size:4cqw; color:white }
+section { text-align:center; color:#cbc9d8; line-height:1.5 }
+p { margin:8px 0; font-size:min(4cqw,14px) }
+button { display:none; touch-action:none; user-select:none; background:#302a56; border:none; color:white; width:30%; padding:14px; font:bold 18px monospace }
+@media(pointer:coarse) { button { display:inline-block } section { padding-top:6px } main,section { width:min(100vw, calc((100dvh - 120px)/1.84)) } }
