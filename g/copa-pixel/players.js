@@ -66,7 +66,7 @@ window.buildSquad = function buildSquad(scene, players, uniforms) {
     const obj=new T.Mesh(geo,material);obj.name=name;obj.castShadow=true;parent.add(obj);return obj;
   }
   const squad=players.map(p=>{
-    const {id,keeper,team}=p, kit=kits[team+(keeper?2:0)], skin=complexions[id],hair=hairstyles[id],num=p.tripo?10:numbers[id];
+    const {id,keeper,team}=p, kit=kits[team+(keeper?2:0)], skin=complexions[id],hair=hairstyles[id],num=p.brazilTen?10:numbers[id];
     p.number=num;
     const root=group(scene,(team?'Visitante ':'Mandante ')+num,p.x,0,p.z);
     root.rotation.y=Math.atan2(p.dx,p.dz);
@@ -170,7 +170,6 @@ window.buildSquad = function buildSquad(scene, players, uniforms) {
     });
     return {root,hips,body,head,cheer,legs,arms,pads,phase:id*1.707,pace:0,kick:0};
   });
-  players.forEach((p,i)=>{if(p.tripo)window.installTeo?.(squad[i])});
   // Lowest corner of each articulated limb in the current pose, including the gloves.
   function groundPose(r,air){
     r.hips.position.y=0;
@@ -292,7 +291,6 @@ window.buildSquad = function buildSquad(scene, players, uniforms) {
         }
         groundPose(r,diving?Math.max(0,p.diveHeight||0):0);
       }
-      r.tripo?.();
     }
   };
   update(0,{ball:{owner:-1,x:0,z:0},phase:'ready'});

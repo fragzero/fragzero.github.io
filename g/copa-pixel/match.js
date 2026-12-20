@@ -10,7 +10,7 @@
   const dir = p => p.team ? -1 : 1;
   const nearest = (team,point,skip=-1) => players.filter(p=>p.team===team && !p.keeper && p.id!==skip).sort((a,b)=>dist(a,point)-dist(b,point))[0];
   function take(p) {
-    ball.owner=p.id;
+    game.crowd=null;game.outTime=0;ball.owner=p.id;
     receiver=-1;
     held=0;
     lock=p.keeper?0.65:0.46;
@@ -20,7 +20,7 @@
   function carry(p) {
     ball.x=clamp(p.x+p.dx*.91,-29.94,29.94);
     ball.z=clamp(p.z+p.dz*.91,-17.8,17.8);
-    ball.y=0;
+    ball.y=p.keeper?.85:0;
     ball.vx=p.vx;ball.vz=p.vz;ball.vy=0;
   }
   function place(team) {
@@ -48,7 +48,7 @@
     if(game.phase==='paused') game.phase=previous;
     else if(game.phase!=='end') {previous=game.phase;game.phase='paused';}
   }
-  function kick(p,pass,ix=0,iz=0) {
+  function kick(p,pass,ix=0,iz=0,charge=0) {
     const s=dir(p);
     let x=30.5*s,z=0,speed=32,up;
     receiver=-1;
@@ -57,13 +57,30 @@
       for(const q of players) {
         if(q.team!==p.team || q.keeper || q===p) continue;
         const d=dist(q,p)||.1;
+        if(p.keeper){
+          if(q.fall||q.slide||q.stun>0)continue;
+          const dx=q.x-ball.x,dz=q.z-ball.z;
+          let gap=Infinity;
+          for(const a of players){
+            if(a.team===p.team)continue;
+            const t=clamp(((a.x-ball.x)*dx+(a.z-ball.z)*dz)/(dx*dx+dz*dz||1),0,1);
+            const lead=Math.min(.4,t*d/26);
+            gap=Math.min(gap,Math.hypot(a.x+a.vx*lead-ball.x-t*dx,a.z+a.vz*lead-ball.z-t*dz));
+          }
+          if(gap<2.4&&held<3.2)continue;
+          const score=Math.min(5,gap)*4-d*.7+(gap>=2.4?20:0);
+          if(score>best){best=score;receiver=q.id;}
+          continue;
+        }
         const angle=((q.x-p.x)*ix+(q.z-p.z)*iz)/d;
         const value=angle*21 + s*(q.x-p.x)*.37 - d*.23 + Math.min(6,dist(nearest(1-q.team,q),q));
         if(value>best){best=value;receiver=q.id;}
       }
-      const q=players[receiver],t=Math.min(.55,dist(q,p)/22);
+      if(receiver<0)return;
+      const q=players[receiver],t=p.keeper?0:Math.min(.55,dist(q,p)/22);
       x=clamp(q.x+q.vx*t,-28,28);z=clamp(q.z+q.vz*t,-16.5,16.5);
       speed=clamp(dist(p,q)*1.45,17,29);up=1.65;
+      if(p.keeper){speed=30;up=held>=3.2?Math.min(8,dist(p,q)*.31):1.4;}
       if(!q.team)game.selected=q.id;
     } else {
       const keeper=players[5*(1-p.team)];
@@ -71,6 +88,15 @@
       if(p.team)z+=(Math.random()-.5)*2.4;
       speed=p.team?25:33;
       up=Math.min(7.2,2.35+Math.abs(x-ball.x)*.24);
+      if(!p.team){
+        const power=clamp(charge,0,1);
+        // Aim in world space, including shots parallel to the goal line.
+        const moving=Math.hypot(ix,iz)>.08;
+        x=ball.x+(moving?ix:p.dx);
+        z=ball.z+(moving?iz:p.dz);
+        speed=14+power*36;
+        up=power*(6+power*20);
+      }
     }
     const d=Math.hypot(x-ball.x,z-ball.z)||1;
     ball.vx=(x-ball.x)/d*speed;ball.vz=(z-ball.z)/d*speed;ball.vy=up;
@@ -96,10 +122,11 @@
       z=clamp(ball.z*.72,-4.25,4.25);
       v=(!owner && freeTime<.125)?0:4.45;
       if(owner===p) {
-        if(held>.51)kick(p,true,s,0);
-        else {p.dx=s;p.dz=0;}
+        p.dx=s;p.dz=0;
         p.vx=p.vz=0;return;
       }
+    } else if(owner?.keeper&&p.team===owner.team&&slot<=2){
+      x=-s*19;z=slot===1?7:-7;
     } else if(owner===p) {
       if(s*p.x>15.5 && held>.26) {kick(p,false);return;}
       const marker=nearest(1-p.team,p);
@@ -145,6 +172,10 @@
         ball.x=Math.sign(ball.x)*30.05;ball.vx=ball.vy=ball.vz=0;
         return;
       }
+      if(lastKicker>=0 && lastKicker<5 && ball.vx*ball.x>0){
+        game.outTime=clamp(18/Math.abs(ball.vx),.95,1.6);
+        return;
+      }
       ball.x=Math.sign(ball.x)*29.95;ball.vx*=-.65;
     }
     let best=null,range=Infinity;
@@ -155,9 +186,48 @@
     }
     if(best)take(best);
   }
+  // Each row rises 0.68 over 1.16 units, starting at x = ±35.
+  function outside(dt){
+    const s=Math.sign(ball.x),keeper=players[s>0?5:0];
+    const finish=()=>{take(keeper);lastKicker=-1};
+    if(!game.crowd){
+      ball.x+=ball.vx*dt;ball.z+=ball.vz*dt;
+      ball.vy-=17*dt;ball.y=Math.max(0,ball.y+ball.vy*dt);
+      game.outTime-=dt;
+      const depth=Math.abs(ball.x)-35;
+      const row=Math.max(0,Math.floor(depth/1.16));
+      // A low ball skips up off the advertising board.
+      if(depth>=-1.2&&depth<0&&ball.y<1.55){
+        ball.y=1.55;ball.vy=3;
+      }
+      if(depth>=0&&row<11&&Math.abs(ball.z)<22+depth&&ball.y<=1.9+row*.68){
+        game.crowd={row,side:s,t:0,x:ball.x,y:ball.y,z:ball.z,dir:ball.z>0?-1:1};
+        game.outTime=2.12;
+      }else if(game.outTime<=0)finish();
+      return;
+    }
+    const f=game.crowd;
+    f.t+=dt;game.outTime=Math.max(0,2.12-f.t);
+    const i=f.t<.54?0:f.t<1.12?1:2;
+    const start=[0,.54,1.12][i],duration=[.54,.58,1][i];
+    const u=clamp((f.t-start)/duration,0,1);
+    const point=j=>{
+      if(!j)return [f.x,f.y,f.z];
+      if(j===3)return [keeper.x-s*.91,.85,keeper.z];
+      const row=Math.min(10,f.row+(j===1?1:0));
+      return [s*(35.56+row*1.16),1.93+row*.68,f.z+f.dir*(j===1?2.6:5)];
+    };
+    const a=point(i),b=point(i+1),lift=[1.45,1.75,3.6][i];
+    ball.x=a[0]+(b[0]-a[0])*u;ball.z=a[2]+(b[2]-a[2])*u;
+    ball.y=a[1]+(b[1]-a[1])*u+4*lift*u*(1-u);
+    ball.vx=(b[0]-a[0])/duration;ball.vz=(b[2]-a[2])/duration;
+    ball.vy=(b[1]-a[1]+4*lift*(1-2*u))/duration;
+    if(!game.outTime){keeper.dx=-s;keeper.dz=0;finish()}
+  }
   function step(dt,input) {
     game.time=Math.max(0,game.time-dt);
     if(game.time<1e-7){game.time=0;game.phase='end';return;}
+    if(game.outTime>0){outside(dt);return}
     lock-=dt;held+=dt;boost-=dt;challenge-=dt;
     const ix=input.x||0,iz=input.z||0;
     let owner=players[ball.owner];
@@ -166,22 +236,30 @@
     }
     const me=players[game.selected];
     window.keeperMotion?.(game,dt);
-    if(input.slide&&me!==owner&&me.cool<=0&&me.stun<=0){
+    const protectedKeeper=owner?.keeper;
+    const inside=p=>p.team!==owner.team && -dir(owner)*p.x>=21 && Math.abs(p.z)<=10;
+    if(protectedKeeper){boost=0;for(const p of players)if(p.team!==owner.team)p.slide=0;}
+    if(!protectedKeeper&&input.slide&&me!==owner&&me.cool<=0&&me.stun<=0){
       let x=ix,z=iz;
       if(!x&&!z){x=ball.x-me.x;z=ball.z-me.z}
       const len=Math.hypot(x,z)||1;
       me.dx=x/len;me.dz=z/len;me.slide=.52;me.cool=1.15;me.hit=false;
     }
     if(me===owner && !me.slide && (input.shoot||input.pass)) {
-      kick(me,!input.shoot,ix,iz);
+      const aim=input.shoot&&input.aim;
+      kick(me,!input.shoot,aim?.x??ix,aim?.z??iz,input.charge);
       owner=null;
-    } else if((input.shoot||input.pass)&&challenge<=0) {
+    } else if(!protectedKeeper&&(input.shoot||input.pass)&&challenge<=0) {
       boost=.23;challenge=.73;
     }
     const chasers=[nearest(0,ball),nearest(1,ball)];
     for(const p of players) {
       p.stun-=dt;p.cool=Math.max(0,p.cool-dt);p.fall=Math.max(0,p.fall-dt);
       if(p.fall){p.vx=p.vz=0;continue}
+      // Retreat through the front edge, even when the attacking key stays down.
+      if(protectedKeeper&&p.team!==owner.team&&-dir(owner)*p.x>=20.8&&Math.abs(p.z)<=10.2){
+        run(p,dir(owner),0,8,dt);continue;
+      }
       if(p.slide>0){
         const speed=2+13*p.slide/.52;
         p.vx=p.dx*speed;p.vz=p.dz*speed;p.x+=dt*p.vx;p.z+=dt*p.vz;
@@ -196,7 +274,7 @@
     }
     for(const p of players)if(p.slide>.06&&!p.hit){
       for(const q of players){
-        if(q.team===p.team||q.fall||q.diveHeight>.4||dist(p,q)>1.55)continue;
+        if(q===owner&&protectedKeeper||q.team===p.team||q.fall||q.diveHeight>.4||dist(p,q)>1.55)continue;
         if((q.x-p.x)*p.dx+(q.z-p.z)*p.dz<-.32)continue;
         q.stun=q.fall=1.05;q.vx=q.vz=0;p.hit=true;
         if(ball.owner===q.id||ball.owner<0&&ball.y<.8&&dist(p,ball)<2.1){take(p);lock=.68}
@@ -205,6 +283,7 @@
     }
     for(let i=0;i<players.length;i++)for(let j=i+1;j<players.length;j++){
       const a=players[i],b=players[j],d=dist(a,b);
+      if(protectedKeeper&&(a===owner||b===owner))continue;
       if(d>=1.08||a.fall||b.fall)continue;
       const dx=d?(a.x-b.x)/d:1,dz=d?(a.z-b.z)/d:0,k=(1.08-d)*.5;
       a.x+=dx*k;a.z+=dz*k;b.x-=dx*k;b.z-=dz*k;
@@ -214,6 +293,10 @@
     if(!owner)loose(dt);
     else {
       carry(owner);
+      if(owner.keeper&&held>=1.5&&!players.some(inside)){
+        kick(owner,true,dir(owner),0);
+        return;
+      }
       if(lock<=0 && !owner.keeper) {
         for(const p of players) {
           if(p.team===owner.team || p.stun>0)continue;
@@ -247,13 +330,17 @@
         h.x=r.x+r.dx*distance;h.z=r.z+r.dz*distance;
         h.dx=r.dx;h.dz=r.dz;h.vx=r.dx*speed;h.vz=r.dz*speed;
       }
-      if(freeze<=0){place(kickoff);game.phase='play';game.run=null;game.impact=null;}
+      if(freeze<=0)game.skipGoal();
       return;
     }
     dt=Math.min(.25,Math.max(0,dt));
     const n=Math.ceil(dt*90);
     for(let i=0;i<n&&game.phase==='play';i++)step(dt/n,i?{x:input.x,z:input.z}:input);
   }
+  game.skipGoal=()=>{
+    if(game.phase!=='goal')return;
+    freeze=0;place(kickoff);game.phase='play';game.run=null;game.impact=null;game.goalTime=0;
+  };
   game.previewGoal=()=>{
     reset();game.phase='play';lastKicker=4;
     Object.assign(players[4],{x:16,z:1});

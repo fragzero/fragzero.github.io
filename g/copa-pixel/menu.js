@@ -67,7 +67,7 @@ window.setupMenu=function setupMenu(onChoose,onPlay,onPreview){
       names[n].textContent=item.name;
       for(const key of ['shirt','short','trim'])kits[n].style.setProperty('--'+key,'#'+item[key].toString(16).padStart(6,'0'));
     }
-    variant.hidden=!chosen.includes(0);
+
     onChoose(teams[chosen[0]],teams[chosen[1]]);
   }
   function cycle(n,step){
@@ -94,12 +94,7 @@ window.setupMenu=function setupMenu(onChoose,onPlay,onPreview){
     const preview=el('button','previewGoal','Ver comemoração');
     preview.type='button';preview.onclick=()=>{hide();onPreview()};panel.append(preview)
   }
-  const variant=el('button','variant');
-  variant.type='button';
-  window.refreshTeo=()=>{variant.textContent=window.teoEnabled===false?'Brasil 10 · Pixel':'Brasil 10 · Tripo 3D';variant.setAttribute('aria-pressed',String(window.teoEnabled!==false))};
-  variant.onclick=()=>{window.teoEnabled=window.teoEnabled===false;window.refreshTeo()};
-  window.refreshTeo();bar.append(variant);
-  style.textContent+='#prompt .picker .variant{margin:0;background:#163f44;color:#d5ff65;font:700 13px monospace;border:1px solid #96cf80;border-radius:6px;padding:7px 12px;box-shadow:none} .picker .bar3d{gap:7px;flex-wrap:wrap} @media(max-height:570px){.picker .bar3d{flex-direction:row;justify-content:center}.picker .format{display:none}}';
+  style.textContent+='.picker .bar3d{gap:7px;flex-wrap:wrap} @media(max-height:570px){.picker .bar3d{flex-direction:row;justify-content:center}.picker .format{display:none}}';
   prompt.append(panel);
   window.addEventListener('keydown',e=>{
     if(panel.hidden)return;

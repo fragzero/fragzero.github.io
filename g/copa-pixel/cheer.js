@@ -1,5 +1,5 @@
 // All times use the match's AudioContext clock. Each celebration owns its mix.
-window.goalSound = function goalSound(ac) {
+window.goalSound = function goalSound(ac, finalWhistle=false) {
   if (!ac || ac.state === 'closed') return () => {};
   const start = ac.currentTime, duration = 3.75;
   const mix = ac.createGain(), voices = new Set();
@@ -55,6 +55,13 @@ window.goalSound = function goalSound(ac) {
     source.stop(t + length);
   }
 
+  if (finalWhistle) {
+    for (const [at,len] of [[.04,.22],[.41,.22],[.81,.86]]) {
+      voice(at, [[.02,.05],[len*.48,.044],[len*.82,.046],[len,0]], 2670, 2490, 0, 0, true);
+      voice(at+.009, [[.02,.019],[len*.8,.016],[len,0]], 2710, 2535, 0, .04, true);
+      voice(at, [[.015,.026],[len*.8,.012],[len,0]], 2950, 2580, 4, 0);
+    }
+  } else {
   // Referee's whistle. Slightly detuned chambers give it a natural trill.
   voice(.07, [[.014,.03],[.038,.049],[.103,.044],[.17,.048],[.25,.033],[.32,0]], 2660, 2510, 0, 0, true);
   voice(.083, [[.018,.017],[.07,.013],[.155,.019],[.255,.012],[.304,0]], 2704, 2560, 0, .04, true);
@@ -71,6 +78,7 @@ window.goalSound = function goalSound(ac) {
   for (const [at, pan] of [[.89,-.65],[1.97,.64]]) {
     voice(at, [[.017,.107],[.085,.054],[.37,.012],[.62,0]], 300, 94, .92, pan);
     voice(at, [[.008,.051],[.041,.017],[.16,0]], 1450, 540, 1.2, pan);
+  }
   }
   let stopped = false;
   return function stopCheer() {

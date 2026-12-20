@@ -175,14 +175,15 @@ window.buildStadium = function buildStadium(scene) {
       for(const m of group.children)m.instanceColor.needsUpdate=true;
     }
   };
-  scene.userData.cheer=(t,goal,cam)=>{
+  scene.userData.cheer=(t,goal,cam,crowd)=>{
     const {x,z,y}=cam.position;
     stands.forEach(({group},i)=>{
       const behind=[-z-22,x-35,z-22,-x-35][i];
       group.visible=behind<0||y>behind*.75+5;
       group.children.forEach((m,j)=>{
         const wave=Math.sin(t*(goal?9:3.1)+i*1.7+j*2.43);
-        m.position.y=goal?.22*(1+wave):.035*wave;
+        const excited=crowd&&crowd.t<1.3&&i===(crowd.side>0?1:3);
+        m.position.y=excited?.23*(1+Math.sin(t*12+j*1.7)):goal?.22*(1+wave):.035*wave;
       });
     });
   };
@@ -220,3 +221,74 @@ window.buildStadium = function buildStadium(scene) {
   geometry.setAttribute('color',new T.Float32BufferAttribute(rgb,3));
   scene.add(new T.Mesh(geometry,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide})));
 };
+
+// Static district around the arena. Batch repeated shapes by geometry.
+function buildDistrict(scene){
+ const T=THREE;
+ scene.fog=new T.Fog(0x9bd2ed,88,239);
+ let seed=25;
+ const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ const pick=a=>a[Math.floor(rand()*a.length)];
+ const boxes=[],crowns=[];
+ const box=(...a)=>boxes.push(a);
+ const tree=(x,z)=>{
+   const h=2.6+rand()*2;
+   box(x,0,z,.42,h,.42,0x805345);
+   crowns.push([x,h*.49,z,h,h*1.12,h,pick([0x357759,0x509555,0x77ac51,0x287760])]);
+   box(x+1,.04,z-.6,h*.94,.03,h*.76,0x578453);
+ };
+ box(0,-2,0,620,1.85,620,0x83ad67);
+ box(0,-.15,0,102,.12,76,0xb6b5a5);
+ // Enclose the exposed backs of all four terraces.
+ for(const side of [-1,1])for(const across of [false,true]){
+   const edge=across?34.76:47.76,half=across?47.76:34.76;
+   const part=(u,y,d,w,h,l,c)=>across?box(u,y,side*(edge+d),w,h,l,c):box(side*(edge+d),y,u,l,h,w,c);
+   part(0,-.15,-.18,2*half,7.67,.36,0x455872);
+   part(0,6.72,0,2*half,.55,.6,0xe2e5dc);
+   for(let u=-half+2;u<half;u+=4){
+     part(u,0,.1,.35,7.4,.48,0x8595a2);
+     part(u+1.8,3.5,.02,2.8,1.7,.1,0x203c53);
+   }
+   part(0,-.03,10,2*half+28,.05,8,0x485568);
+   for(let u=-half-4;u<half+5;u+=6){
+     part(u,.028,10,3,.02,.14,0xffe8a8);
+     if(Math.abs(u)>5)across?tree(u,side*(edge+4.5)):tree(side*(edge+4.5),u);
+     if(rand()<.35){
+       part(u,.04,12,3.5,.8,1.65,pick([0xf96949,0xfbd159,0xf5f2de,0x5794d2]));
+       part(u,.84,12,2,.55,1.45,0x253d5b);
+     }
+   }
+ }
+ for(let i=-7;i<=7;i++)for(let j=-7;j<=7;j++){
+   const x=i*23,z=j*19;
+   if(Math.abs(i)<3&&Math.abs(j)<3)continue;
+   box(x,-.14,z,23,.1,19,0x596679);
+   box(x,-.04,z,19,.09,15,0xc1beb0);
+   if(rand()<.16){
+     box(x,.05,z,17,.04,13,0x77ac58);
+     for(let n=0;n<6;n++)tree(x+rand()*14-7,z+rand()*10-5);
+     continue;
+   }
+   const floors=2+Math.floor(rand()*(Math.hypot(x,z)>100?11:5)),h=floors*3;
+   const w=10+rand()*5,d=8+rand()*4;
+   box(x,0,z,w,h,d,pick([0xd1b394,0xe1d4bf,0x92afbd,0xca896c,0x7893ae,0xbdb7b1]));
+   box(x,h,z,w+.5,.48,d+.5,0xebe6d7);
+   box(x+1,h+.48,z,4,1.4,3,0x86939d);
+   for(let k=0;k<floors;k++){
+     const color=k%3===0?0x568194:0x38566f;
+     box(x,1+k*3,z-Math.sign(z)*d/2,w-1.5,1.35,.1,color);
+     box(x-Math.sign(x)*w/2,1+k*3,z,.1,1.35,d-1.5,color);
+   }
+   tree(x-8,z+5);
+ }
+ function batch(geometry,items){
+   const mesh=new T.InstancedMesh(geometry,new T.MeshLambertMaterial(),items.length),m=new T.Matrix4();
+   items.forEach(([x,y,z,w,h,d,c],i)=>{
+     mesh.setMatrixAt(i,m.makeScale(w,h,d).setPosition(x,y+h/2,z));
+     mesh.setColorAt(i,new T.Color(c));
+   });
+   scene.add(mesh);
+ }
+ batch(new T.BoxGeometry(),boxes);
+ batch(new T.IcosahedronGeometry(.5,0),crowns);
+}

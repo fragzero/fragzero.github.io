@@ -35,7 +35,8 @@ window.buildCamera=function(camera,canvas,game){
     const blend=Math.min(.23,3.6/(separation+.001));
     const ahead=mode===1&&!free?2.1:0;
     target.set(b.x+dx*blend+ahead,.62+Math.min(b.y*.36,1.15),b.z+dz*blend);
-    if(wide){target.x*=.44;target.z*=.43;}
+    if(game.crowd)target.set(b.x,b.y+.35,b.z);
+    else if(wide){target.x*=.44;target.z*=.43;}
     if(!initialized||focus.distanceTo(target)>14)focus.copy(target);
     else focus.lerp(target,1-Math.exp(-Math.max(0,dt)*10));
     initialized=true;
